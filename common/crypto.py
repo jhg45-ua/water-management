@@ -12,3 +12,8 @@ def cifrar(texto, clave):
 
 
 
+def descifrar(token, clave, ttl=None):
+    try:
+        return Fernet(clave.encode()).decrypt(token.encode(), ttl=ttl).decode()
+    except (InvalidToken, ValueError):
+        return None
