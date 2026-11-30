@@ -164,3 +164,45 @@ def proc_pet(texto, id_estacion, ip_cliente="unknown"):
     return "KO#Operación desconocida", id_estacion
 
 
+def proc_auth(partes, texto, id_estacion, ip_cliente):
+    if len(partes) < 3 or partes[1] == "" or partes[2] == "":
+        db.reg_auditoria(
+            "WM_WS_M", "UNKNOWN", ip_cliente, "AUTH_FAIL", "SECURITY",
+            "Mensaje AUTH con formato incorrecto",
+            {"reason": "bad_format"},
+        )
+        return "AUTH_DENIED#Mensaje AUTH incorrecto", id_estacion
+
+    nuevo_id = partes[1]
+    valido, dato = seguridad.verificar_en_registry(nuevo_id, partes[2])
+    if not valido:
+        db.reg_auditoria(
+            "WM_WS_M", nuevo_id, ip_cliente, "AUTH_FAIL", "SECURITY",
+            f"Autenticación rechazada para {nuevo_id}: {dato}",
+            {"ws_id": nuevo_id, "reason": dato},
+        )
+        return f"AUTH_DENIED#{dato}", id_estacion
+    if not state.hay_estac(nuevo_id):
+        state.alta_estac(nuevo_id, dato)
+
+    if nuevo_id == id_estacion:
+        if state.clave_revocada(nuevo_id):
+            state.cambiar_si(nuevo_id, (state.OUT_OF_SERVICE,), state.ACTIVE)
+    else:
+        ok, _ = state.cambiar_si(nuevo_id, (state.DISCONNECTED,), state.ACTIVE)
+        if not ok:
+            db.reg_auditoria(
+                "WM_WS_M", nuevo_id, ip_cliente, "AUTH_FAIL", "SECURITY",
+                f"Autenticación rechazada para {nuevo_id}: estación ya conectada",
+                {"ws_id": nuevo_id, "reason": "already_connected"},
+            )
+            return "AUTH_DENIED#Estación ya conectada", id_estacion
+    clave = seguridad.nueva_clave_para(nuevo_id)
+    state.fij_ip(nuevo_id, ip_cliente)
+    db.reg_auditoria(
+        "WM_WS_M", nuevo_id, ip_cliente, "AUTH_OK", "SECURITY",
+        f"{nuevo_id} autenticada correctamente (clave simétrica nueva entregada)",
+        {"ws_id": nuevo_id},
+    )
+    reg(f"[SOCKETS] {nuevo_id} autenticada")
+    return f"AUTH_OK#{clave}", nuevo_id
