@@ -27,7 +27,7 @@ jobs:
           python-version: "3.11"
 
       - name: Verificar sintaxis Python de todos los módulos
-        run: python -m compileall -q common WM_Central ws operator tests
+        run: python -m compileall -q common WM_Central ws operator weather tests
 
       - name: Ejecutar tests del protocolo StandardLRC
         run: python tests/test_protocol.py lrc
@@ -35,12 +35,25 @@ jobs:
       - name: Ejecutar tests del protocolo LineDelimited
         run: python tests/test_protocol.py line
 
-      - name: Validar construcción Docker (WM_Central, WS Monitor, WS Engine y FO)
+      - name: Configurar Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: front/package-lock.json
+
+      - name: Ejecutar tests del Front Web
+        working-directory: front
+        run: npm ci && npm test
+
+      - name: Validar construcción Docker (todos los módulos)
         run: |
           docker build -f WM_Central/Dockerfile -t wm-central:ci .
           docker build -f ws/monitor/Dockerfile -t ws-monitor:ci .
           docker build -f ws/engine/Dockerfile -t ws-engine:ci .
           docker build -f operator/Dockerfile -t wm-fo:ci .
+          docker build -f weather/Dockerfile -t wm-weather:ci .
+          docker build -f front/Dockerfile -t wm-front:ci .
 
   cd-aws:
     name: Despliegue Automático en AWS EC2 (CD)
