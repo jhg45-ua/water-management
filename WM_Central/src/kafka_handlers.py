@@ -1,3 +1,4 @@
+
 import threading
 import time
 
@@ -6,7 +7,7 @@ from kafka.errors import NoBrokersAvailable
 
 from common import messages, topics
 from database import db
-from src import state
+from src import state, seguridad
 
 
 OPERARIO_CENTRAL = "CENTRAL"
@@ -15,12 +16,10 @@ GRUPO = "wm-central"
 productor = None
 
 
-# Inicia Kafka en un hilo aparte, para que Central no se quede esperando si Kafka no está disponible.
 def iniciar_kafka(servidor):
     threading.Thread(target=_arrancar, args=(servidor,), daemon=True).start()
 
 
-# Crea el productor y los hilos que escuchan los topics (reintenta hasta que haya broker).
 def _arrancar(servidor):
     global productor
 
@@ -36,7 +35,6 @@ def _arrancar(servidor):
     print(f"[KAFKA] Conectado a {servidor}")
 
 
-# Cada segundo publica el estado de todas las estaciones, para que los operarios puedan verlas.
 def _publicar_estaciones():
     while True:
         lista = {}
@@ -51,7 +49,6 @@ def _publicar_estaciones():
         time.sleep(1)
 
 
-# Si Kafka no está disponible, espera un poco y vuelve a intentarlo.
 def _con_reintentos(crear, nombre):
     while True:
         try:
@@ -61,14 +58,24 @@ def _con_reintentos(crear, nombre):
             time.sleep(3)
 
 
-# Escucha los mensajes de un topic y llama a su función correspondiente.
 def _bucle_consumidor(topic, servidor, manejador):
     consumidor = _con_reintentos(lambda: KafkaConsumer(topic, bootstrap_servers=servidor, group_id=GRUPO, auto_offset_reset="latest"), f"consumidor de {topic}")
 
     print(f"[KAFKA] Escuchando {topic}")
 
     for registro in consumidor:
-        mensaje = messages.de_bytes(registro.value)
+        if topic == topics.TELEMETRIA:
+            mensaje, motivo = seguridad.abrir_sobre(registro.value)
+            if mensaje is None:
+                print(f"[KAFKA] Telemetría rechazada: {motivo}")
+                db.reg_auditoria(
+                    "CENTRAL", "KAFKA", "kafka", "KAFKA_SECURITY_FAIL", "SECURITY",
+                    f"Telemetría descartada: {motivo}",
+                    {"topic": topic, "reason": motivo},
+                )
+                continue
+        else:
+            mensaje = messages.de_bytes(registro.value)
 
         if mensaje is None:
             print(f"[KAFKA] Mensaje no válido en {topic}, se descarta")
@@ -107,11 +114,25 @@ def notificar(operario, ws, evento, texto, caudal=0, volumen=0, mostrar=True):
 
 
 def ordenar(ws, accion, operario=None, duracion=None):
-    mensaje = messages.msj_orden(ws, accion, operario, duracion)
-    _enviar(topics.ORDENES, ws, mensaje)
+    if productor is None:
+        print("[KAFKA] Error: Kafka no está iniciado")
+        return False
+
+    datos = seguridad.cifrar_sobre(ws, messages.msj_orden(ws, accion, operario, duracion))
+
+    if datos is None:
+        print(f"[KAFKA] Orden {accion} no enviada a {ws}: no tiene clave (no autenticada o revocada)")
+        db.reg_auditoria(
+            "CENTRAL", ws, state.obt_ip(ws), "ORDER_NOT_SENT", "SECURITY",
+            f"Orden {accion} no enviada a {ws}: sin clave simétrica",
+            {"ws_id": ws, "action": accion},
+        )
+        return False
+
+    productor.send(topics.ORDENES, key=ws.encode("utf-8"), value=datos)
+    return True
 
 
-# Comprueba que la petición recibida sea correcta.
 def manejar_peticion(mensaje):
     if mensaje["type"] != "REQUEST":
         return
@@ -132,7 +153,6 @@ def manejar_peticion(mensaje):
     procesar_peticion(operario, ws, mensaje.get("duration"), ip_origen=ip_origen)
 
 
-# Comprueba si se puede realizar el riego y, si todo está bien, envía la orden para que empiece.
 def procesar_peticion(operario, ws, duracion, desde_central=False, ip_origen="127.0.0.1"):
     origen = "CENTRAL" if desde_central else "WM_FO"
     notificar(operario, ws, messages.EV_RECIBIDA, f"Central ha recibido la petición de riego en {ws}")
@@ -146,7 +166,6 @@ def procesar_peticion(operario, ws, duracion, desde_central=False, ip_origen="12
         _denegar(operario, ws, "Duración de riego no válida", origen, ip_origen, duracion)
         return False
 
-    # Si la petición viene de un operario, comprobamos que esté registrado.
     if not desde_central and not db.hay_oper(operario):
         _denegar(operario, ws, "Operario no registrado", origen, ip_origen, duracion)
         return False
@@ -168,7 +187,6 @@ def procesar_peticion(operario, ws, duracion, desde_central=False, ip_origen="12
     return True
 
 
-# Informa al operario de por qué se ha rechazado su petición.
 def _denegar(operario, ws, motivo, origen="WM_FO", ip_origen="kafka", duracion=None):
     db.reg_auditoria(
         origen, operario, ip_origen, "WATERING_DENIED", "WARNING",
@@ -178,7 +196,6 @@ def _denegar(operario, ws, motivo, origen="WM_FO", ip_origen="kafka", duracion=N
     notificar(operario, ws, messages.EV_DENEGADA, f"Riego denegado en {ws}: {motivo}")
 
 
-# Procesa los datos que envían las estaciones de riego.
 def manejar_telemetria(mensaje):
     if mensaje["type"] != "TELEMETRY":
         return
@@ -190,7 +207,6 @@ def manejar_telemetria(mensaje):
     if not ws:
         return
 
-    # Si el riego ha terminado, guardamos el resultado final.
     if mensaje.get("final"):
         resumen = state.fin_riego(ws, volumen)
 
@@ -217,7 +233,6 @@ def manejar_telemetria(mensaje):
         notificar(mensaje.get("operator"), ws, messages.EV_PROGRESO, texto, caudal, volumen, mostrar=False)
 
 
-# Detiene el riego cuando se detecta una fuga.
 def estacion_con_fuga(ws):
     _, resumen = state.cambiar_si(ws, (state.ACTIVE, state.WATERING), state.LEAK)
 
@@ -231,7 +246,6 @@ def estacion_con_fuga(ws):
         )
 
 
-# Actúa cuando una estación se desconecta durante el riego.
 def estacion_desconectada(ws):
     resumen = state.fij_estado(ws, state.DISCONNECTED)
 
@@ -245,12 +259,10 @@ def estacion_desconectada(ws):
         )
 
 
-# Permite iniciar un riego desde la propia Central.
 def iniciar_riego_central(ws, duracion):
     return procesar_peticion(OPERARIO_CENTRAL, ws, duracion, desde_central=True, ip_origen="127.0.0.1")
 
 
-# Bloquea una estación para que no pueda seguir regando.
 def bloquear_estacion(ws):
     bloqueada, resumen = state.cambiar_si(ws, (state.ACTIVE, state.WATERING), state.OUT_OF_SERVICE)
 
@@ -271,7 +283,6 @@ def bloquear_estacion(ws):
     return True
 
 
-# Vuelve a activar una estación que estaba fuera de servicio.
 def activar_estacion(ws):
     activada, _ = state.cambiar_si(ws, (state.OUT_OF_SERVICE,), state.ACTIVE)
 
@@ -284,3 +295,19 @@ def activar_estacion(ws):
         )
 
     return activada
+
+
+def revocar_estacion(ws, origen="CENTRAL", actor="ADMIN", ip="127.0.0.1"):
+    if state.obt_clave(ws) is None:
+        return False
+
+    bloquear_estacion(ws)
+    ok = state.revocar_clave(ws)
+
+    if ok:
+        db.reg_auditoria(
+            origen, actor, ip, "KEY_REVOKED", "SECURITY",
+            f"Clave simétrica revocada para {ws}: debe reautenticarse",
+            {"ws_id": ws},
+        )
+    return ok
