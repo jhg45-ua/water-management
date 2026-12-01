@@ -44,18 +44,7 @@ def ver_estaciones():
         print(f"   {ws} - {datos['location']} - {datos['status']} - {datos['flow']} L/min, {datos['volume']} L")
 
 def revocar_clave(ws):
-    def _revocar(destino):
-        ok = state.revocar_clave(destino)
-        if ok:
-            kafka_handlers.ordenar(destino, messages.ACC_BLOQUEAR)
-            db.reg_auditoria(
-                "CENTRAL", "ADMIN", "127.0.0.1", "KEY_REVOKED", "SECURITY",
-                f"Clave simétrica revocada desde consola para {destino}",
-                {"ws_id": destino},
-            )
-        return ok
-
-    return _aplicar(ws, _revocar, "revocar clave")
+    return _aplicar(ws, kafka_handlers.revocar_estacion, "revocar clave")
 
 
 def ver_auditoria(limite=15):
