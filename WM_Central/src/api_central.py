@@ -171,10 +171,7 @@ def ejecutar_orden(ws_id):
         res = commands.activ(ws_id)
         ok = bool(res.get(ws_id))
     elif accion == "revoke_key":
-        ok = state.revocar_clave(ws_id)
-        if ok:
-            kafka_handlers.ordenar(ws_id, messages.ACC_BLOQUEAR)
-            db.reg_auditoria("API_CENTRAL", "ADMIN", _ip_cliente(), "KEY_REVOKED", "SECURITY", f"Clave revocada para {ws_id}")
+        ok = kafka_handlers.revocar_estacion(ws_id, "API_CENTRAL", "ADMIN", _ip_cliente())
     else:
         return jsonify({"error": "Invalid action"}), 400
 
