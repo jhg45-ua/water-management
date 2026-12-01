@@ -259,6 +259,12 @@ def revocar_clave(identificador):
     return True
 
 
+def clave_revocada(identificador):
+    with lock:
+        ent = estaciones.get(identificador)
+        return bool(ent) and ent["key_status"] == "REVOKED"
+
+
 def obt_clave(identificador):
     with lock:
         ent = estaciones.get(identificador)
