@@ -32,6 +32,19 @@ services:
     volumes:
       - central-data:/data
 
+  front:
+    build:
+      context: .
+      dockerfile: front/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - central
+    ports:
+      - "3000:3000"
+    environment:
+      PORT: "3000"
+      API_CENTRAL_URL: http://central:8000
+
   ws-monitor:
     profiles: ["local"]
     build:
