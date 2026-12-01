@@ -8,6 +8,7 @@ __pycache__/
 *.py[cod]
 venv/
 .env
+node_modules/
 
 # Base de datos local
 *.sqlite

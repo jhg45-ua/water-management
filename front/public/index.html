@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Water Management — Panel de Control Central</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <h1>Water Management — Central</h1>
+      <p class="subtitle">Dashboard de monitorización en tiempo real (API_Central · SD P2)</p>
+    </div>
+    <div class="topbar-meta">
+      <span id="connection-badge" class="badge badge-muted">Conectando...</span>
+      <span id="last-updated" class="muted">Última actualización: --:--:--</span>
+      <button id="btn-refresh" class="btn btn-secondary" type="button">Actualizar</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Banner dinámico para alertas de WM_W, fugas o caída de API_Central -->
+    <div id="alerts-banner" class="banner banner-danger" hidden></div>
+    <!-- Feedback inmediato tras lanzar una orden manual -->
+    <div id="command-feedback" class="banner banner-info" hidden></div>
+
+    <!-- KPIs de resumen -->
+    <section class="kpis">
+      <article class="kpi-card">
+        <span class="kpi-label">Estaciones (WS)</span>
+        <strong id="kpi-total" class="kpi-value">0</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Regando ahora</span>
+        <strong id="kpi-watering" class="kpi-value">0</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Alertas clima / Fugas</span>
+        <strong id="kpi-alerts" class="kpi-value">0</strong>
+      </article>
+      <article class="kpi-card">
+        <span class="kpi-label">Errores / Seguridad (log)</span>
+        <strong id="kpi-errors" class="kpi-value">0</strong>
+      </article>
+    </section>
+
+    <!-- 1. Cuadro de Estaciones de Riego (WS) -->
+    <section class="card">
+      <div class="card-header">
+        <h2>Estaciones de Riego (WS)</h2>
+        <span class="muted">Registro, autenticación, clave simétrica, telemetría y clima</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Estación</th>
+              <th>Estado</th>
+              <th>Registro / Auth</th>
+              <th>Clave / Token</th>
+              <th>Riego</th>
+              <th>Clima (WM_W)</th>
+              <th>Acciones</th>
+            </tr>
+          </thead>
+          <tbody id="stations-body">
+            <tr><td colspan="7" class="empty">Cargando estaciones...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- 2. Operarios (WM_FO) y Riegos en curso -->
+    <section class="grid-2">
+      <article class="card">
+        <div class="card-header">
+          <h2>Operarios de Campo (WM_FO)</h2>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>Nombre</th>
+                <th>Estado / WS activa</th>
+              </tr>
+            </thead>
+            <tbody id="operators-body">
+              <tr><td colspan="3" class="empty">Cargando operarios...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-header">
+          <h2>Riegos en Curso</h2>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>WS</th>
+                <th>Operario</th>
+                <th>Caudal</th>
+                <th>Volumen</th>
+                <th>Inicio (UTC)</th>
+              </tr>
+            </thead>
+            <tbody id="waterings-body">
+              <tr><td colspan="5" class="empty">Sin riegos activos</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </article>
+    </section>
+
+    <!-- 3. Panel de Errores, Auditoría y Mensajes de WM_W -->
+    <section class="card">
+      <div class="card-header card-header-wrap">
+        <div>
+          <h2>Auditoría, Errores y Avisos de WM_W</h2>
+          <span class="muted">Eventos registrados por la Central (fecha, actor/IP, acción y detalles)</span>
+        </div>
+        <div class="filters">
+          <label>
+            Nivel:
+            <select id="filter-level">
+              <option value="">Todos</option>
+              <option value="ERROR">ERROR</option>
+              <option value="SECURITY">SECURITY</option>
+              <option value="WARNING">WARNING</option>
+              <option value="INFO">INFO</option>
+            </select>
+          </label>
+          <label>
+            Origen:
+            <select id="filter-source">
+              <option value="">Todos</option>
+              <option value="WM_W">WM_W</option>
+              <option value="CENTRAL">CENTRAL</option>
+              <option value="API_CENTRAL">API_CENTRAL</option>
+              <option value="WM_WS_M">WM_WS_M</option>
+              <option value="WM_WS_E">WM_WS_E</option>
+              <option value="WM_FO">WM_FO</option>
+            </select>
+          </label>
+          <label>
+            Límite:
+            <select id="filter-limit">
+              <option value="25">25</option>
+              <option value="50" selected>50</option>
+              <option value="100">100</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Fecha / Hora</th>
+              <th>Nivel</th>
+              <th>Origen</th>
+              <th>Actor / IP</th>
+              <th>Acción</th>
+              <th>Detalles</th>
+            </tr>
+          </thead>
+          <tbody id="audit-body">
+            <tr><td colspan="6" class="empty">Cargando eventos...</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

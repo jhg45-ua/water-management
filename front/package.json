@@ -1,0 +1,14 @@
+{
+  "name": "wm-front",
+  "version": "1.0.0",
+  "description": "Dashboard web de monitorizacion para Water Management (SD P2)",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
