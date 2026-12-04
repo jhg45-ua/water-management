@@ -20,3 +20,7 @@ venv/
 .DS_Store
 central/database/wm.db
 !*SD_Test.log
+
+# Release 2: certificados TLS (la clave privada NO se sube) y credenciales de las WS
+certs/*.pem
+credenciales_*.txt
