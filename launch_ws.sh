@@ -14,6 +14,7 @@
 # Variables de entorno opcionales (útiles para conectar con AWS en PC LAB):
 #   CENTRAL_ADDR="<HOST_AWS>:5000"     -> Dirección de WM_Central (def: central:5000)
 #   KAFKA_SERVERS="<HOST_AWS>:9092"    -> Broker(s) Kafka (def: kafka:19092)
+#   REGISTRY_URL="https://<HOST_AWS>:5001" -> WM_Registry (def: https://<host de Central>:5001)
 #   PROTO="lrc"                        -> Protocolo socket (def: lrc)
 #   PUERTO_ENGINE="6001"               -> Puerto socket local del monitor (def: 6001)
 #   DOCKER_NETWORK="mi_red"            -> Red Docker (def: autodetección o water-management_net)
@@ -131,6 +132,8 @@ CENTRAL_ADDR="${CENTRAL_ADDR:-central:5000}"
 KAFKA_SERVERS="${KAFKA_SERVERS:-kafka:19092}"
 PROTO="${PROTO:-lrc}"
 PUERTO_ENGINE="${PUERTO_ENGINE:-6001}"
+# Registry: por defecto en la misma máquina que Central. El certificado (certs/cert.pem) debe haberse generado con esa IP/DNS.
+REGISTRY_URL="${REGISTRY_URL:-https://${CENTRAL_ADDR%%:*}:5001}"
 DOCKER_NETWORK="${DOCKER_NETWORK:-}"
 
 # --- 1. Detección / Selección de la red Docker ---
@@ -176,6 +179,11 @@ else
     echo "==> Usando imagen existente de Engine: $IMAGE_ENGINE"
 fi
 
+if [ ! -f "$DIR_RAIZ/certs/cert.pem" ]; then
+    echo "Error: falta certs/cert.pem (certificado público del Registry). Cópialo desde el servidor o genéralo con certs/generar_certificados.sh <IP>"
+    exit 1
+fi
+
 TOTAL_CONTAINERS=$((NUM_STATIONS * 2))
 
 echo "============================================================"
@@ -183,6 +191,7 @@ echo "Lanzando $NUM_STATIONS estación(es) ($TOTAL_CONTAINERS contenedores: Moni
 echo "Rango de estaciones: WS-$(printf "%02d" $START_INDEX) a WS-$(printf "%02d" $END_INDEX)"
 echo "Destino Central    : $CENTRAL_ADDR"
 echo "Destino Kafka      : $KAFKA_SERVERS"
+echo "Registry           : $REGISTRY_URL"
 echo "Protocolo          : $PROTO"
 echo "Red Docker         : $NETWORK"
 echo "============================================================"
@@ -220,6 +229,9 @@ for ((i = START_INDEX; i <= END_INDEX; i++)); do
         -e CENTRAL_ADDR="$CENTRAL_ADDR" \
         -e PUERTO_ENGINE="$PUERTO_ENGINE" \
         -e PROTO="$PROTO" \
+        -e REGISTRY_URL="$REGISTRY_URL" \
+        -v "$DIR_RAIZ/certs/cert.pem:/certs/cert.pem:ro" \
+        -v "wm-creds-$ID_PAD:/creds" \
         --restart unless-stopped \
         "$IMAGE_MONITOR" >/dev/null
 
