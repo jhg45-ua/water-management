@@ -4,7 +4,7 @@ import re
 import secrets
 import sqlite3
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from flask import Flask, jsonify, request
 
@@ -25,6 +25,13 @@ def ahora():
     return datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+TOKEN_TTL = int(os.environ.get("TOKEN_TTL", 86400))  # segundos de validez del token (por defecto 24 h)
+
+
+def caduca_en():
+    return (datetime.utcnow() + timedelta(seconds=TOKEN_TTL)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def hash_token(token):
     return hashlib.sha256(token.encode()).hexdigest()
 
@@ -35,12 +42,16 @@ def ini_bd():
         "CREATE TABLE IF NOT EXISTS registered_stations ("
         "ws_id TEXT PRIMARY KEY, location TEXT NOT NULL, token_hash TEXT NOT NULL, registered_at TEXT NOT NULL)"
     )
+    try:
+        conexion.execute("ALTER TABLE registered_stations ADD COLUMN expires_at TEXT")  # tokens caducables
+    except sqlite3.OperationalError:
+        pass  # la columna ya existe
     conexion.commit()
     conexion.close()
 
 
-def token_valido(ws_id, token):
-    # Devuelve la fila de la estación si el token es el suyo, o None
+def token_valido(ws_id, token, comprobar_caducidad=True):
+    # Devuelve la fila de la estación si el token es el suyo (y no ha caducado), o None
     conexion = obt_conex()
     fila = conexion.execute("SELECT * FROM registered_stations WHERE ws_id = ?", (ws_id,)).fetchone()
     conexion.close()
@@ -50,8 +61,14 @@ def token_valido(ws_id, token):
 
     # compare_digest: el tiempo de respuesta no delata cuántos caracteres del hash coinciden
     if secrets.compare_digest(fila["token_hash"], hash_token(token)):
+        if comprobar_caducidad and token_caducado(fila):
+            return None
         return fila
     return None
+
+
+def token_caducado(fila):
+    return bool(fila["expires_at"]) and fila["expires_at"] < ahora()  # formato ISO: se compara como texto
 
 
 def log(texto):
@@ -71,22 +88,27 @@ def alta():
 
     token = "tok_" + secrets.token_urlsafe(24)  # 192 bits aleatorios
     registrada = ahora()
+    caduca = caduca_en()
 
     conexion = obt_conex()
     try:
+        previa = conexion.execute("SELECT * FROM registered_stations WHERE ws_id = ?", (ws_id,)).fetchone()
+        if previa is not None and not token_caducado(previa):
+            log(f"alta rechazada: {ws_id} ya está registrada (desde {request.remote_addr})")
+            return jsonify({"error": f"Station {ws_id} is already registered"}), 409
+
+        # Alta nueva, o renovación si el token anterior ya caducó
         conexion.execute(
-            "INSERT INTO registered_stations (ws_id, location, token_hash, registered_at) VALUES (?, ?, ?, ?)",
-            (ws_id, location, hash_token(token), registrada),
+            "INSERT OR REPLACE INTO registered_stations (ws_id, location, token_hash, registered_at, expires_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (ws_id, location, hash_token(token), registrada, caduca),
         )
         conexion.commit()
-    except sqlite3.IntegrityError:
-        log(f"alta rechazada: {ws_id} ya está registrada (desde {request.remote_addr})")
-        return jsonify({"error": f"Station {ws_id} is already registered"}), 409
     finally:
         conexion.close()
 
     log(f"alta: {ws_id} en '{location}' (desde {request.remote_addr})")
-    return jsonify({"ws_id": ws_id, "location": location, "auth_token": token, "registered_at": registrada}), 201
+    return jsonify({"ws_id": ws_id, "location": location, "auth_token": token, "registered_at": registrada, "expires_at": caduca}), 201
 
 
 @app.route("/registry/stations", methods=["GET"])
@@ -109,7 +131,7 @@ def baja(ws_id):
     if existe is None:
         return jsonify({"error": f"Station {ws_id} not found"}), 404
 
-    if not token or token_valido(ws_id, token) is None:
+    if not token or token_valido(ws_id, token, comprobar_caducidad=False) is None:
         log(f"baja rechazada: token incorrecto para {ws_id} (desde {request.remote_addr})")
         return jsonify({"error": "Invalid or missing auth_token"}), 401
 
@@ -133,6 +155,12 @@ def verificar():
 
     fila = token_valido(ws_id, token)
     if fila is None:
+        conexion = obt_conex()
+        previa = conexion.execute("SELECT * FROM registered_stations WHERE ws_id = ?", (ws_id,)).fetchone()
+        conexion.close()
+        if previa is not None and token_caducado(previa) and token_valido(ws_id, token, comprobar_caducidad=False):
+            log(f"verify con token caducado para {ws_id} (desde {request.remote_addr})")
+            return jsonify({"valid": False, "error": "Token expired"}), 401
         log(f"verify fallido para {ws_id} (desde {request.remote_addr})")
         return jsonify({"valid": False, "error": "Invalid credentials"}), 401
 
