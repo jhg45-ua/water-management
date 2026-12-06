@@ -31,7 +31,7 @@ services:
       - "8000:8000"
     environment:
       REGISTRY_URL: https://registry:5001
-      REGISTRY_CERT: /certs/cert.pem
+      REGISTRY_CERT: /certs/ca.pem
     volumes:
       - central-data:/data
       - ./certs:/certs:ro
@@ -64,7 +64,7 @@ services:
       LOCATION: Parque Central
       PROTO: lrc
       REGISTRY_URL: https://registry:5001
-      REGISTRY_CERT: /certs/cert.pem
+      REGISTRY_CERT: /certs/ca.pem
       CRED_DIR: /creds
       MODO_AUTO: "1"
     volumes:
