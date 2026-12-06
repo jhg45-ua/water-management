@@ -1,4 +1,4 @@
-
+import json
 import threading
 import time
 
@@ -58,6 +58,14 @@ def _con_reintentos(crear, nombre):
             time.sleep(3)
 
 
+def _ws_del_sobre(datos):
+    try:
+        ws = json.loads(datos).get("ws")
+        return ws if isinstance(ws, str) and state.hay_estac(ws) else None
+    except (ValueError, TypeError, AttributeError):
+        return None
+
+
 def _bucle_consumidor(topic, servidor, manejador):
     consumidor = _con_reintentos(lambda: KafkaConsumer(topic, bootstrap_servers=servidor, group_id=GRUPO, auto_offset_reset="latest"), f"consumidor de {topic}")
 
@@ -68,12 +76,17 @@ def _bucle_consumidor(topic, servidor, manejador):
             mensaje, motivo = seguridad.abrir_sobre(registro.value)
             if mensaje is None:
                 print(f"[KAFKA] Telemetría rechazada: {motivo}")
+                ws_afectada = _ws_del_sobre(registro.value)
+                if ws_afectada and state.fij_error_com(ws_afectada, "Mensajes no comprensibles (clave distinta o mensaje alterado)"):
+                    print(f"[KAFKA] Imposible conectar con {ws_afectada}. Mensajes no comprensibles.")
                 db.reg_auditoria(
                     "CENTRAL", "KAFKA", "kafka", "KAFKA_SECURITY_FAIL", "SECURITY",
                     f"Telemetría descartada: {motivo}",
                     {"topic": topic, "reason": motivo},
                 )
                 continue
+            elif state.fij_error_com(mensaje["ws"], None):
+                print(f"[KAFKA] Comunicación con {mensaje['ws']} restablecida")
         else:
             mensaje = messages.de_bytes(registro.value)
 
