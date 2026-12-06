@@ -132,7 +132,7 @@ CENTRAL_ADDR="${CENTRAL_ADDR:-central:5000}"
 KAFKA_SERVERS="${KAFKA_SERVERS:-kafka:19092}"
 PROTO="${PROTO:-lrc}"
 PUERTO_ENGINE="${PUERTO_ENGINE:-6001}"
-# Registry: por defecto en la misma máquina que Central. El certificado (certs/cert.pem) debe haberse generado con esa IP/DNS.
+# Registry: por defecto en la misma máquina que Central. El certificado (certs/ca.pem) debe haberse generado con esa IP/DNS.
 REGISTRY_URL="${REGISTRY_URL:-https://${CENTRAL_ADDR%%:*}:5001}"
 DOCKER_NETWORK="${DOCKER_NETWORK:-}"
 
@@ -179,8 +179,8 @@ else
     echo "==> Usando imagen existente de Engine: $IMAGE_ENGINE"
 fi
 
-if [ ! -f "$DIR_RAIZ/certs/cert.pem" ]; then
-    echo "Error: falta certs/cert.pem (certificado público del Registry). Cópialo desde el servidor o genéralo con certs/generar_certificados.sh <IP>"
+if [ ! -f "$DIR_RAIZ/certs/ca.pem" ]; then
+    echo "Error: falta certs/ca.pem (certificado de la CA). Cópialo desde el servidor o genéralo con certs/generar_certificados.sh <IP>"
     exit 1
 fi
 
@@ -230,7 +230,7 @@ for ((i = START_INDEX; i <= END_INDEX; i++)); do
         -e PUERTO_ENGINE="$PUERTO_ENGINE" \
         -e PROTO="$PROTO" \
         -e REGISTRY_URL="$REGISTRY_URL" \
-        -v "$DIR_RAIZ/certs/cert.pem:/certs/cert.pem:ro" \
+        -v "$DIR_RAIZ/certs/ca.pem:/certs/ca.pem:ro" \
         -v "wm-creds-$ID_PAD:/creds" \
         --restart unless-stopped \
         "$IMAGE_MONITOR" >/dev/null
