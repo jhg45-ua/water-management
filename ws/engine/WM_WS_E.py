@@ -162,8 +162,9 @@ def abrir_orden(datos):
             return orden
 
     except (ValueError, TypeError, AttributeError):
-        return None
+        pass
 
+    print(f"[{id_ws}] Mensajes con WM_Central no comprensibles (¿clave de cifrado distinta?)")
     return None
 
 
