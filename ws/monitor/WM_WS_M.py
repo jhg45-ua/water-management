@@ -50,7 +50,7 @@ if protocolo_nombre not in protocolos:
 protocol_class = protocolos[protocolo_nombre]
 
 REGISTRY_URL = os.environ.get("REGISTRY_URL", "https://localhost:5001")
-REGISTRY_CERT = os.environ.get("REGISTRY_CERT", os.path.join(carpeta_raiz, "certs", "cert.pem"))
+REGISTRY_CERT = os.environ.get("REGISTRY_CERT", os.path.join(carpeta_raiz, "certs", "ca.pem"))
 CRED_DIR = os.environ.get("CRED_DIR", ".")
 MODO_AUTO = os.environ.get("MODO_AUTO") == "1"
 FICHERO_CRED = os.path.join(CRED_DIR, f"credenciales_{id_ws}.txt")
@@ -94,7 +94,7 @@ def registrarse():
             json={"ws_id": id_ws, "location": ubicacion or "Sin ubicación"}
         )
     except requests.exceptions.RequestException as e:
-        print(f"[{id_ws}] Error al conectar con Registry: {e}")
+        print(f"[{id_ws}] WM_Registry no responde.")
         return False
 
     if r.status_code == 201:
@@ -131,7 +131,7 @@ def darse_de_baja():
             headers={"Authorization": f"Bearer {credencial}"}
         )
     except requests.exceptions.RequestException as e:
-        print(f"[{id_ws}] Error al conectar con Registry: {e}")
+        print(f"[{id_ws}] WM_Registry no responde.")
         return
 
     if r.status_code == 200:
@@ -186,7 +186,7 @@ def autenticarse(silencioso=False):
 
         except (ConnectionError, OSError, ValueError):
             if not silencioso:
-                print(f"[{id_ws}] No se puede conectar con Central")
+                print(f"[{id_ws}] Imposible conectar con WM_Central.")
 
             cerrar_central()
             return False
@@ -199,6 +199,9 @@ def autenticarse(silencioso=False):
         return True
 
     print(f"[{id_ws}] Autenticación denegada: {respuesta}")
+
+    if respuesta == "AUTH_DENIED#Token caducado":
+        print(f"[{id_ws}] El token ha caducado. Vuelve a registrarte (opción 1) para obtener uno nuevo")
 
     if respuesta == "AUTH_DENIED#Estación ya conectada":
         cerrar_central()
