@@ -1,8 +1,3 @@
-# test_seguridad.py
-# Prueba el Registry, la autenticación de Central, el sobre cifrado de Kafka y la revocación, sin Kafka ni sockets reales.
-# Uso (desde la raíz del repo):  python tests/test_seguridad.py
-# Hace falta:  pip install cryptography flask requests
-
 import json
 import os
 import sys
@@ -40,10 +35,15 @@ carpeta = tempfile.mkdtemp()
 k1, k2 = crypto.nueva_clave(), crypto.nueva_clave()
 comprobar(k1 != k2, "cada clave generada es distinta")
 t = crypto.cifrar("hola", k1)
-comprobar("#" not in t, "el token Fernet no contiene el separador '#'")
+comprobar("#" not in t, "el token AES-GCM no contiene el separador '#'")
 comprobar(crypto.descifrar(t, k1) == "hola", "descifrar con la clave correcta")
 comprobar(crypto.descifrar(t, k2) is None, "otra clave no descifra")
-comprobar(crypto.descifrar(t[:-3] + "AAA", k1) is None, "un token manipulado se rechaza (HMAC)")
+import base64, struct, time
+comprobar(len(base64.urlsafe_b64decode(k1)) == 32, "la clave es AES-256 (32 bytes)")
+comprobar(crypto.cifrar("hola", k1) != t, "nonce aleatorio: el mismo texto cifra distinto cada vez")
+viejo = crypto.cifrar("hola", k1)
+comprobar(crypto.descifrar(viejo, k1, ttl=-1) is None, "un mensaje caducado se rechaza (replay)")
+comprobar(crypto.descifrar(t[:-3] + "AAA", k1) is None, "un token manipulado se rechaza (etiqueta GCM)")
 
 # ---------------------------------------------------------------- Registry (contrato 1.1)
 sys.argv = ["WM_Registry.py", "5001", os.path.join(carpeta, "registry.db"), carpeta]
@@ -171,8 +171,38 @@ comprobar(resp == "OK", "PING vuelve a funcionar")
 acciones = [e["action"] for e in db.list_auditoria(limit=100)]
 comprobar("KEY_REVOKED" in acciones and "REVOKED_KEY_USED" in acciones and "ORDER_NOT_SENT" in acciones, "revocación y usos indebidos quedan en auditoría")
 
+# Tokens caducables: se fuerza la caducidad en la BD del Registry
+r = web.post("/registry/stations", json={"ws_id": "WS-EXP", "location": "Elche"})
+tok_exp = r.json["auth_token"]
+comprobar("expires_at" in r.json, "el alta devuelve expires_at")
+con = reg.obt_conex()
+con.execute("UPDATE registered_stations SET expires_at = '2000-01-01T00:00:00Z' WHERE ws_id = 'WS-EXP'")
+con.commit(); con.close()
+r = web.post("/registry/verify", json={"ws_id": "WS-EXP", "auth_token": tok_exp})
+comprobar(r.status_code == 401 and r.json.get("error") == "Token expired", "un token caducado se rechaza en verify")
+r = web.post("/registry/stations", json={"ws_id": "WS-EXP", "location": "Elche"})
+comprobar(r.status_code == 201, "con el token caducado se puede volver a registrar (renovación)")
+comprobar(web.post("/registry/verify", json={"ws_id": "WS-EXP", "auth_token": r.json["auth_token"]}).status_code == 200, "el token nuevo funciona")
+comprobar(web.post("/registry/verify", json={"ws_id": "WS-EXP", "auth_token": tok_exp}).status_code == 401, "el token viejo ya no sirve")
+
+# Incidencia de comunicación (clave distinta en un extremo)
+state.alta_estac("WS-ERR", "Test")
+comprobar(state.fij_error_com("WS-ERR", "Mensajes no comprensibles") is True, "se registra la incidencia de comunicación")
+comprobar(state.obt_estacion_api("WS-ERR")["comm_error"] == "Mensajes no comprensibles", "la API la expone (Front)")
+state.fij_error_com("WS-ERR", None)
+comprobar(state.obt_estacion_api("WS-ERR")["comm_error"] is None, "la incidencia se limpia al recuperarse")
+
 # Baja correcta en el Registry
 comprobar(web.delete("/registry/stations/WS-01", headers={"Authorization": "Bearer " + token}).status_code == 200, "baja con token correcto -> 200")
 comprobar(web.post("/registry/verify", json={"ws_id": "WS-01", "auth_token": token}).status_code == 401, "tras la baja, verify falla")
+
+# ---------------------------------------------------------------- auditoría encadenada (DLT)
+ok, n = db.verificar_auditoria()
+comprobar(ok and n > 0, f"la cadena de auditoría es íntegra ({n} eventos)")
+con = db.obt_conex()
+con.execute("UPDATE audit_logs SET details = 'manipulado' WHERE id = (SELECT MIN(id) + 1 FROM audit_logs)")
+con.commit(); con.close()
+ok, roto = db.verificar_auditoria()
+comprobar(not ok, f"modificar un evento rompe la cadena (id {roto})")
 
 print("\nTodos los tests de seguridad han pasado.")
