@@ -17,7 +17,7 @@ ENV PORT=8080
 ENV PROTO=lrc
 # Registry (HTTPS) y su certificado: Central valida a las WS preguntándole
 ENV REGISTRY_URL=https://registry:5001
-ENV REGISTRY_CERT=/certs/cert.pem
+ENV REGISTRY_CERT=/certs/ca.pem
 
 WORKDIR /app/WM_Central
 
