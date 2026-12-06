@@ -74,6 +74,14 @@ def listar_auditoria():
     return jsonify({"events": eventos}), 200
 
 
+@app.route("/api/audit/verify", methods=["GET"])
+def verificar_auditoria():
+    ok, dato = db.verificar_auditoria()
+    if ok:
+        return jsonify({"valid": True, "events": dato}), 200
+    return jsonify({"valid": False, "broken_at_id": dato}), 200
+
+
 # --- Clima y alertas meteorológicas (WM_W) ---
 
 @app.route("/api/weather/<ws_id>", methods=["PUT"])
