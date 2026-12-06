@@ -1,4 +1,3 @@
-
 import os
 import sys
 import socket
@@ -105,6 +104,8 @@ def registrarse():
         with open(FICHERO_CRED, "w") as f:
             f.write(credencial)
 
+        os.chmod(FICHERO_CRED, 0o600)  # solo el usuario puede leer el token
+
         print(f"[{id_ws}] Registro correcto")
         return True
 
@@ -117,7 +118,7 @@ def registrarse():
 
 
 def darse_de_baja():
-    global credencial, conectado, quiere_conexion
+    global credencial, conectado, quiere_conexion, clave
 
     if credencial is None:
         print(f"[{id_ws}] La estación no está registrada")
@@ -134,9 +135,13 @@ def darse_de_baja():
         return
 
     if r.status_code == 200:
-        os.remove(FICHERO_CRED)
+        if os.path.exists(FICHERO_CRED):
+            os.remove(FICHERO_CRED)
+
         credencial = None
         quiere_conexion = False
+        clave = None  # sin registro no hay clave: el Engine la borrará con KEY#
+        cerrar_central()
         print(f"[{id_ws}] Baja realizada correctamente")
     else:
         print(f"[{id_ws}] No se ha podido dar de baja: {r.status_code} {r.text.strip()}")
