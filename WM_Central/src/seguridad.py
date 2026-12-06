@@ -8,11 +8,11 @@ from database import db
 from src import state
 
 REGISTRY_URL = os.environ.get("REGISTRY_URL", "https://localhost:5001")
-REGISTRY_CERT = os.environ.get("REGISTRY_CERT", "../certs/cert.pem")
+REGISTRY_CERT = os.environ.get("REGISTRY_CERT", "../certs/ca.pem")
 
 
 def verificar_en_registry(ws_id, auth_token):
-    # Devuelve (ok, ubicacion_o_motivo). verify=REGISTRY_CERT: solo se confía en el certificado del Registry.
+    # Devuelve (ok, ubicacion_o_motivo). verify=REGISTRY_CERT: solo se confía en la CA que firmó el certificado del Registry.
     try:
         r = requests.post(
             REGISTRY_URL + "/registry/verify",
@@ -25,6 +25,9 @@ def verificar_en_registry(ws_id, auth_token):
 
     if r.status_code == 200 and r.json().get("valid"):
         return True, r.json().get("location", ws_id)
+
+    if r.status_code == 401 and r.json().get("error") == "Token expired":
+        return False, "Token caducado"
 
     return False, "Credenciales no válidas"
 
@@ -63,7 +66,7 @@ def abrir_sobre(datos):
 
     texto = crypto.descifrar(sobre["payload"], clave)
     if texto is None:
-        return None, f"no se puede descifrar el mensaje de {ws_id} (InvalidToken)"
+        return None, f"no se puede descifrar el mensaje de {ws_id} (etiqueta inválida o caducado)"
 
     try:
         mensaje = json.loads(texto)
