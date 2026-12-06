@@ -54,6 +54,8 @@ async function refrescar() {
       <div>${d.location}</div>
       <div><b>${TEXTO[d.status] || d.status}</b></div>
       <div>Total suministrado: ${Number(d.total || 0).toFixed(1)} L</div>`;
+    if (d.comm_error)
+      html += `<div style="color:#c00"><b>⚠ ${d.comm_error}</b></div>`;
     if (d.status === "WATERING")
       html += `<div>${d.flow} L/min · ${d.volume} L · ${d.operator}</div>`;
     html += `<button onclick="orden('${ws}','iniciar')">Iniciar</button>
