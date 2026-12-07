@@ -80,6 +80,9 @@ function renderAlertsBanner(stations, connectionError = null) {
     if (s.status === "LEAK") {
       notices.push(`FUGA detectada en ${s.ws_id} (${s.location})`);
     }
+    if (s.comm_error) {
+      notices.push(`Imposible conectar con ${s.ws_id}. ${s.comm_error}`);
+    }
     if (s.weather?.alert) {
       const extra = s.pending_weather_stop ? " — parada pendiente al terminar riego" : "";
       notices.push(
@@ -123,6 +126,7 @@ function renderStations(stations) {
       const keyBlock = `
         ${badge(s.key_status || "NONE", keyVariant(s.key_status))}
         ${s.key_fingerprint ? `<span class="small-meta"><span class="code-pill">${escapeHtml(s.key_fingerprint)}</span></span>` : '<span class="small-meta">Sin huella</span>'}
+        ${s.comm_error ? `<div style="margin-top:0.25rem">${badge("ERROR COMUNICACIÓN", "danger")}</div><span class="small-meta">${escapeHtml(s.comm_error)}</span>` : ""}
       `;
 
       const regBlock = `
