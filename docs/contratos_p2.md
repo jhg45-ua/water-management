@@ -13,6 +13,7 @@
 
 ---
 
+
 ## 1. Contratos API REST
 
 ### 1.1 `WM_Registry` (HTTPS `:5001`)
