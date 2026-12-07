@@ -16,6 +16,9 @@ ENV DB_PATH=/data/wm.db
 ENV PORT=8080
 ENV API_PORT=8000
 ENV PROTO=lrc
+# Registry (HTTPS) y su certificado: Central valida a las WS preguntándole
+ENV REGISTRY_URL=https://registry:5001
+ENV REGISTRY_CERT=/certs/ca.pem
 
 WORKDIR /app/WM_Central
 

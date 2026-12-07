@@ -70,6 +70,7 @@ def nueva_ent(ubicacion, estado, total=0):
         "authenticated": False,
         "symmetric_key": None,
         "key_status": "NONE",
+        "comm_error": None,
         "pending_weather_stop": False,
         "last_seen": _iso_ahora(),
         "ip": None,
@@ -259,6 +260,21 @@ def revocar_clave(identificador):
     return True
 
 
+def fij_error_com(identificador, error):  # Incidencia de comunicación (None = resuelta). Devuelve True si ha cambiado
+    with lock:
+        ent = estaciones.get(identificador)
+        if ent is None or ent["comm_error"] == error:
+            return False
+        ent["comm_error"] = error
+        return True
+
+
+def clave_revocada(identificador):
+    with lock:
+        ent = estaciones.get(identificador)
+        return bool(ent) and ent["key_status"] == "REVOKED"
+
+
 def obt_clave(identificador):
     with lock:
         ent = estaciones.get(identificador)
@@ -371,6 +387,7 @@ def _serializar_api(identificador, ent):  # Formato del contrato GET /api/statio
         "authenticated": ent["authenticated"],
         "key_status": ent["key_status"],
         "key_fingerprint": _fingerprint(ent["symmetric_key"]),
+        "comm_error": ent["comm_error"],
         "flow": ent["flow"],
         "volume": ent["volume"],
         "total": ent["total"],

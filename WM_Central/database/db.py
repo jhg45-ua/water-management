@@ -1,6 +1,7 @@
 import os
 import sqlite3
 from datetime import datetime
+import hashlib
 import json
 import threading
 
@@ -64,10 +65,11 @@ def ini_bd(ruta=None):  # Crea las tablas si no existen y migra columnas nuevas 
         )
         """
     )
-    try:
-        conexion.execute("ALTER TABLE audit_logs ADD COLUMN params TEXT")
-    except sqlite3.OperationalError:
-        pass  # La columna ya existe
+    for col in ("params TEXT", "prev_hash TEXT", "hash TEXT"):  # prev_hash/hash: cadena de integridad (tema DLT)
+        try:
+            conexion.execute(f"ALTER TABLE audit_logs ADD COLUMN {col}")
+        except sqlite3.OperationalError:
+            pass  # La columna ya existe
 
     conexion.commit()
     conexion.close()
@@ -171,7 +173,7 @@ def list_estac():
 
 
 # Seguridad / Claves simétricas (P2)
-def fij_clave(identificador, clave):  # Guarda la clave Fernet tras autenticación exitosa
+def fij_clave(identificador, clave):  # Guarda la clave AES tras autenticación exitosa
     conexion = obt_conex()
     conexion.execute(
         """
@@ -230,21 +232,34 @@ def limpiar_alerta(identificador):  # Cancela la alerta climática de una WS
 
 
 # Auditoría (P2)
+# Registro encadenado como una blockchain (tema DLT): cada evento guarda el hash SHA-256 del anterior,
+# así que modificar o borrar un evento antiguo rompe la cadena y se detecta con verificar_auditoria().
+HASH_INICIAL = "0" * 64
+
+
+def _hash_evento(prev_hash, campos):
+    return hashlib.sha256(json.dumps([prev_hash] + list(campos), ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
 def reg_auditoria(source, actor, ip, action, level="INFO", details="", params=None):
     ts = ahora()
     params_json = json.dumps(params, ensure_ascii=False) if params is not None else None
+    campos = (ts, source, actor, ip, action, level, details, params_json)
 
-    conexion = obt_conex()
-    cursor = conexion.execute(
-        """
-        INSERT INTO audit_logs (timestamp, source, actor, ip, action, level, details, params)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (ts, source, actor, ip, action, level, details, params_json),
-    )
-    evento_id = cursor.lastrowid
-    conexion.commit()
-    conexion.close()
+    with _audit_lock:  # el hash depende del evento anterior: se inserta de uno en uno
+        conexion = obt_conex()
+        ultimo = conexion.execute("SELECT hash FROM audit_logs ORDER BY id DESC LIMIT 1").fetchone()
+        prev_hash = ultimo["hash"] if ultimo and ultimo["hash"] else HASH_INICIAL
+        cursor = conexion.execute(
+            """
+            INSERT INTO audit_logs (timestamp, source, actor, ip, action, level, details, params, prev_hash, hash)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            campos + (prev_hash, _hash_evento(prev_hash, campos)),
+        )
+        evento_id = cursor.lastrowid
+        conexion.commit()
+        conexion.close()
 
     # Persistencia estructurada adicional en fichero JSON Lines (un objeto JSON por línea)
     registro = {
@@ -264,6 +279,26 @@ def reg_auditoria(source, actor, ip, action, level="INFO", details="", params=No
                 f.write(json.dumps(registro, ensure_ascii=False) + "\n")
     except OSError:
         pass  # Un fallo al escribir el fichero no debe tumbar Central
+
+
+def verificar_auditoria():
+    # Recalcula la cadena. Devuelve (True, nº de eventos) o (False, id del primer evento alterado o ausente)
+    conexion = obt_conex()
+    filas = conexion.execute("SELECT * FROM audit_logs WHERE hash IS NOT NULL ORDER BY id").fetchall()
+    conexion.close()
+
+    prev_hash = HASH_INICIAL
+    anterior_id = None
+    for fila in filas:
+        campos = (fila["timestamp"], fila["source"], fila["actor"], fila["ip"],
+                  fila["action"], fila["level"], fila["details"], fila["params"])
+        # id consecutivo (detecta borrados), enlace con el anterior y hash propio
+        if (anterior_id is not None and fila["id"] != anterior_id + 1) or fila["prev_hash"] != prev_hash \
+                or fila["hash"] != _hash_evento(prev_hash, campos):
+            return False, fila["id"]
+        prev_hash = fila["hash"]
+        anterior_id = fila["id"]
+    return True, len(filas)
 
 
 def list_auditoria(limit=50, source=None, level=None, action=None, actor=None):  # Filtros parametrizados (anti SQLi)

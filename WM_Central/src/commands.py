@@ -44,18 +44,7 @@ def ver_estaciones():
         print(f"   {ws} - {datos['location']} - {datos['status']} - {datos['flow']} L/min, {datos['volume']} L")
 
 def revocar_clave(ws):
-    def _revocar(destino):
-        ok = state.revocar_clave(destino)
-        if ok:
-            kafka_handlers.ordenar(destino, messages.ACC_BLOQUEAR)
-            db.reg_auditoria(
-                "CENTRAL", "ADMIN", "127.0.0.1", "KEY_REVOKED", "SECURITY",
-                f"Clave simétrica revocada desde consola para {destino}",
-                {"ws_id": destino},
-            )
-        return ok
-
-    return _aplicar(ws, _revocar, "revocar clave")
+    return _aplicar(ws, kafka_handlers.revocar_estacion, "revocar clave")
 
 
 def ver_auditoria(limite=15):
@@ -69,8 +58,16 @@ def ver_auditoria(limite=15):
         print(f"   [{ev['timestamp']}] [{ev['level']}] {ev['source']}/{ev['actor']} ({ev['ip']}) {ev['action']} -> {ev['details']}")
 
 
+def verificar_auditoria():
+    ok, dato = db.verificar_auditoria()
+    if ok:
+        print(f"[AUDITORÍA] Cadena íntegra ({dato} eventos)")
+    else:
+        print(f"[AUDITORÍA] ¡CADENA ROTA! Evento alterado o borrado cerca del id {dato}")
+
+
 def menu_cons():
-    texto = "\n1) Iniciar riego  2) Bloquear  3) Activar  4) Ver estaciones  5) Revocar clave  6) Ver auditoría  0) Cerrar menú"
+    texto = "\n1) Iniciar riego  2) Bloquear  3) Activar  4) Ver estaciones  5) Revocar clave  6) Ver auditoría  7) Verificar auditoría  0) Cerrar menú"
 
     while True:
         print(texto)
@@ -90,6 +87,8 @@ def menu_cons():
                 revocar_clave(input("Estación (id o ALL): ").strip())
             elif opcion == "6":
                 ver_auditoria()
+            elif opcion == "7":
+                verificar_auditoria()
             elif opcion == "0":
                 print("[ORDEN] Menú cerrado (Central sigue en marcha)")
                 return

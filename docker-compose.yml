@@ -29,8 +29,23 @@ services:
       - "5050:5000"
       - "8080:8080"
       - "8000:8000"
+    environment:
+      REGISTRY_URL: https://registry:5001
+      REGISTRY_CERT: /certs/ca.pem
     volumes:
       - central-data:/data
+      - ./certs:/certs:ro
+
+  registry:
+    build:
+      context: .
+      dockerfile: WM_Registry/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "5001:5001"
+    volumes:
+      - registry-data:/data
+      - ./certs:/certs:ro
 
   front:
     build:
@@ -54,12 +69,20 @@ services:
     restart: unless-stopped
     depends_on:
       - central
+      - registry
     environment:
       PUERTO_ENGINE: "6001"
       CENTRAL_ADDR: central:5000
       ID_WS: WS-01
       LOCATION: Parque Central
       PROTO: lrc
+      REGISTRY_URL: https://registry:5001
+      REGISTRY_CERT: /certs/ca.pem
+      CRED_DIR: /creds
+      MODO_AUTO: "1"
+    volumes:
+      - ws-creds:/creds
+      - ./certs:/certs:ro
 
   ws-engine:
     profiles: ["local"]
@@ -111,3 +134,5 @@ services:
 
 volumes:
   central-data:
+  registry-data:
+  ws-creds:

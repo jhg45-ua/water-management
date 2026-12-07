@@ -13,6 +13,7 @@
 
 ---
 
+
 ## 1. Contratos API REST
 
 ### 1.1 `WM_Registry` (HTTPS `:5001`)
@@ -38,7 +39,8 @@
     "ws_id": "WS-01",
     "location": "Alicante",
     "auth_token": "tok_a8f9c2e1...",
-    "registered_at": "2026-11-24T10:00:00Z"
+    "registered_at": "2026-11-24T10:00:00Z",
+    "expires_at": "2026-11-25T10:00:00Z"
   }
   ```
 - **Response `400 Bad Request`:** `{ "error": "Missing ws_id or location" }`
@@ -247,21 +249,22 @@
 ## 2. Cifrado simétrico (`WM_Central` ↔ `WM_WS_E`)
 
 ### 2.1 Algoritmo y justificación
-- **Algoritmo:** `Fernet` (librería `cryptography` de Python), basado en **AES-128-CBC + HMAC-SHA256** con IV aleatorio y timestamp.
-- **Justificación (teoría SD):**
-  - **Confidencialidad:** AES-128 (estándar actual frente a DES/3DES).
-  - **Integridad y autenticidad frente a MITM:** HMAC-SHA256 (detecta cualquier alteración lanzando `InvalidToken`).
-  - **Frescura contra replay:** timestamp integrado en el token (verificable con `ttl`, p. ej. 60s).
-  - **Economía de mecanismos (Kerckhoffs):** estándar abierto sin gestión manual propensa a fallos de padding/IV.
-- **Clave:** única por cada WS, generada por `WM_Central` (`Fernet.generate_key()`, string Base64 URL-safe).
+- **Algoritmo:** **AES-256 en modo GCM** (librería `cryptography`, `AESGCM`), con nonce aleatorio de 12 bytes por mensaje.
+- **Justificación (teoría SD, tema Seguridad):**
+  - **Confidencialidad:** AES, cifrador de bloque simétrico estándar actual (DES/3DES se consideran obsoletos); clave de 256 bits.
+  - **Integridad y autenticidad frente a MITM:** GCM añade una etiqueta de autenticación; cualquier alteración del mensaje o clave distinta hace fallar el descifrado.
+  - **Protección contra repetición (replay):** nonce aleatorio por mensaje y marca de tiempo dentro del mensaje cifrado; se rechazan mensajes con más de 300 s.
+  - **Rapidez:** cifrado simétrico (adecuado para volumen de telemetría); el secreto se distribuye tras la autenticación (apartado 2.2).
+- **Clave:** única por cada WS, generada por `WM_Central` (32 bytes aleatorios en Base64 URL-safe).
+- **Token:** `base64url( nonce(12) || AES-GCM( marca_tiempo(8) || JSON ) )`; no contiene `#`.
 
 ### 2.2 Flujo de entrega y revocación de claves
-1. `WM_WS_M` se registra en `WM_Registry` por HTTPS (`POST /registry/stations`) y recibe `auth_token`.
+1. `WM_WS_M` se registra en `WM_Registry` por HTTPS (`POST /registry/stations`) y recibe `auth_token` **caducable** (`expires_at`). Si caduca, `verify` responde `401 {"error":"Token expired"}`, Central contesta `AUTH_DENIED#Token caducado` y la WS se vuelve a registrar (el Registry permite renovar solo si el token anterior ya caducó).
 2. `WM_WS_M` se autentica en `WM_Central` por socket enviando `AUTH#<ws_id>#<auth_token>`.
 3. `WM_Central` valida `ws_id` + `auth_token` contra `WM_Registry` (`POST /registry/verify`).
-   - Si es válido: genera una clave `Fernet` única para `ws_id`, la guarda en BD/memoria y responde `AUTH_OK#<fernet_key>`.
+   - Si es válido: genera una clave AES única para `ws_id`, la guarda en BD/memoria y responde `AUTH_OK#<clave>`.
    - Si falla: registra evento en auditoría y responde `AUTH_DENIED#<motivo>`.
-4. `WM_WS_M` reenvía la clave a su `WM_WS_E` local por el socket Monitor↔Engine (`KEY#<fernet_key>`).
+4. `WM_WS_M` reenvía la clave a su `WM_WS_E` local por el socket Monitor↔Engine (`KEY#<clave>`).
 5. **Revocación ("restaurar claves" en Central):** Central elimina la clave de `ws_id` en BD/memoria, pasa la estación a `OUT_OF_SERVICE` y registra auditoría. Todo mensaje cifrado con la clave anterior falla al descifrar y se descarta hasta que `WM_WS_M` se vuelva a autenticar.
 
 ### 2.3 Formato del sobre cifrado en Kafka (`wm.ws.commands` y `wm.ws.telemetry`)
@@ -271,14 +274,14 @@ Todos los mensajes en los topics entre `WM_Central` y `WM_WS_E` viajan en este s
 {
   "ws": "WS-01",
   "encrypted": true,
-  "payload": "gAAAAABnQ8x..."
+  "payload": "q3Zp...base64..."
 }
 ```
 - `ws`: en claro solo para seleccionar la clave simétrica de esa estación.
-- `payload`: JSON original de P1 (`COMMAND` o `TELEMETRY`) cifrado con `Fernet(key)`.
+- `payload`: JSON original de P1 (`COMMAND` o `TELEMETRY`) cifrado con AES-256-GCM (clave de la WS).
 - **Validación tras descifrar:** comprobar que `sobre["ws"] == payload_descifrado["ws"]`.
 - **Órdenes globales (`ALL`):** al tener cada WS una clave distinta, `WM_Central` NO publica un mensaje único con `"ws": "ALL"`, sino un sobre cifrado individual por cada WS autenticada usando su propia clave.
-- **Ante `InvalidToken` o WS sin clave:** descartar el mensaje y registrar incidente de seguridad en auditoría.
+- **Ante fallo de descifrado (etiqueta inválida, mensaje caducado) o WS sin clave:** descartar el mensaje y registrar incidente de seguridad en auditoría.
 
 ## 3. Esquema de Base de Datos SQLite
 
@@ -288,7 +291,8 @@ CREATE TABLE IF NOT EXISTS registered_stations (
     ws_id         TEXT PRIMARY KEY,
     location      TEXT NOT NULL,
     token_hash    TEXT NOT NULL,     -- SHA-256 hex del auth_token
-    registered_at TEXT NOT NULL
+    registered_at TEXT NOT NULL,
+    expires_at    TEXT,              -- caducidad del token (TOKEN_TTL, 24 h por defecto)
 );
 ```
 
@@ -312,7 +316,7 @@ CREATE TABLE IF NOT EXISTS registered_stations (
       total                REAL DEFAULT 0,
       registered           INTEGER DEFAULT 0,
       authenticated        INTEGER DEFAULT 0,
-      symmetric_key        TEXT,                 -- Clave Fernet única (NULL si revocada/no auth)
+      symmetric_key        TEXT,                 -- Clave AES-256 única (NULL si revocada/no auth)
       key_status           TEXT DEFAULT 'NONE',  -- NONE | ACTIVE | REVOKED
       city                 TEXT,                 -- Ciudad actual monitorizada por WM_W
       temp_c               REAL,
