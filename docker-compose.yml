@@ -35,6 +35,8 @@ services:
     volumes:
       - central-data:/data
       - ./certs:/certs:ro
+    stdin_open: true
+    tty: true
 
   registry:
     build:
@@ -46,6 +48,8 @@ services:
     volumes:
       - registry-data:/data
       - ./certs:/certs:ro
+    environment:
+      TOKEN_TTL: "30"
 
   front:
     build:
