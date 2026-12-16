@@ -150,7 +150,7 @@ Siguiendo el esquema obligatorio del enunciado (Cloud + Laboratorio con 2 PCs):
 
 1. **Cloud (AWS):**
    - Despliegue de **Kafka** y **WM_Central** con base de datos SQLite en volumen persistente (`/data/wm.db`).
-   - `WM_Central` expone su puerto de sockets (5000) y el panel web (8080) públicamente.
+   - `WM_Central` expone el puerto de sockets (5050 en el host, 5000 dentro del contenedor), el panel web (8080) y API_Central (8000).
 
 2. **PC LAB 1 (Operarios):**
    - Ejecución de las instancias de `WM_FO` apuntando al Kafka desplegado en AWS:
@@ -172,10 +172,23 @@ Siguiendo el esquema obligatorio del enunciado (Cloud + Laboratorio con 2 PCs):
        wm-fo
      ```
 
+   - WM_W (oficina meteorológica) también en Docker, apuntando a API_Central de AWS:
+     ```bash
+     docker build -t wm-weather -f weather/Dockerfile .
+
+     docker run -dit --name wm-weather \
+       -e API_CENTRAL_URL="http://<HOST_AWS>:8000" \
+       -e OPENWEATHER_API_KEY="<api_key>" \
+       -v "$(pwd)/weather/cities.json:/app/weather/cities.json" \
+       wm-weather
+
+     docker attach wm-weather
+     ```
+
 3. **PC LAB 2 (Estaciones de riego):**
    - Ejecución masiva automatizada con el script parametrizado para AWS (despliega Monitor y Engine en contenedores independientes):
      ```bash
-     CENTRAL_ADDR="<HOST_AWS>:5000" KAFKA_SERVERS="<HOST_AWS>:9092" ./launch_ws.sh 2
+     CENTRAL_ADDR="<HOST_AWS>:5050" KAFKA_SERVERS="<HOST_AWS>:9092" ./launch_ws.sh 2
      ```
    - O bien despliegue individual contenedor por contenedor:
      ```bash
@@ -184,7 +197,7 @@ Siguiendo el esquema obligatorio del enunciado (Cloud + Laboratorio con 2 PCs):
 
      # Contenedor 1: Monitor
      docker run -d --name ws-01-monitor --network water-management_net \
-       -e CENTRAL_ADDR="<HOST_AWS>:5000" \
+       -e CENTRAL_ADDR="<HOST_AWS>:5050" \
        -e ID_WS="WS-01" \
        -e LOCATION="Parque Norte" \
        ws-monitor
@@ -198,6 +211,17 @@ Siguiendo el esquema obligatorio del enunciado (Cloud + Laboratorio con 2 PCs):
 
 ---
 
+### Release 2
+
+- `WM_Registry/` (puerto 5001, HTTPS): alta, baja y verificación de estaciones. Los tokens caducan (`TOKEN_TTL`, 86400 s) y solo se guarda su hash.
+- API_Central (puerto 8000): `WM_Central/src/api_central.py`.
+- `weather/` (WM_W) y `front/` (puerto 3000).
+- Los certificados no se suben a git. Se generan en el servidor con `./certs/generar_certificados.sh <IP_AWS>` y a los demás PCs solo se copia `certs/ca.pem`.
+- Puertos de AWS a abrir: 22, 5001, 5050, 8080, 8000, 3000 y 9092.
+- Tests de seguridad: `python tests/test_seguridad.py`
+
+---
+
 ## 5. Estructura del repositorio
 
 ```text
@@ -207,6 +231,10 @@ Siguiendo el esquema obligatorio del enunciado (Cloud + Laboratorio con 2 PCs):
 │   └── engine/         # Engine WM_WS_E, Dockerfile y script de arranque
 ├── operator/           # Aplicación del operario WM_FO y ficheros de servicios
 ├── common/             # Protocolo sockets STX/ETX/LRC, serialización y tópicos
+├── WM_Registry/        # Registry (API REST por HTTPS)
+├── weather/            # WM_W (OpenWeather)
+├── front/              # Front web (Node.js)
+├── certs/              # Generador de certificados
 ├── launch_ws.sh        # Script bash para automatizar el despliegue de estaciones (Monitor + Engine)
 ├── docker-compose.yml  # Definición de servicios para Kafka, Central y WS
 ├── prompts/            # Registro de prompts de IA según la normativa de la práctica

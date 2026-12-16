@@ -172,6 +172,17 @@ def enviar_clima(api_central_url, ws_id, clima, session=None):
         return None
 
 
+def informar_estado_clima(api_central_url, disponible, session=None):
+    cliente = session or requests
+    try:
+        resp = cliente.put(f"{api_central_url}/api/weather-status", json={"available": disponible}, timeout=TIMEOUT_HTTP)
+        resp.raise_for_status()
+        return resp.json()
+    except (requests.RequestException, ValueError) as err:
+        print(f"[WM_W] Error informando del estado de OpenWeather a API_Central: {err}")
+        return None
+
+
 def cancelar_alerta_central(api_central_url, ws_id, session=None):
     cliente = session or requests
     try:
@@ -218,7 +229,10 @@ class OficinaMeteorologica:
 
             clima = cache_ciudades[clave_ciudad]
             if clima is None:
+                informar_estado_clima(self.api_central_url, False, self.session)
                 continue
+
+            informar_estado_clima(self.api_central_url, True, self.session)
 
             # Copia para conservar el nombre exacto de ciudad configurado para esta WS
             payload = dict(clima, city=ciudad)

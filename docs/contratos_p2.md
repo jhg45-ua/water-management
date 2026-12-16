@@ -341,3 +341,10 @@ CREATE TABLE IF NOT EXISTS registered_stations (
       details   TEXT
   );
   ```
+
+## Adenda
+
+- `POST /registry/verify` (200) devuelve también `expires_at`.
+- `GET /api/stations` incluye `token_expires_at`.
+- `PUT /api/weather-status` con `{"available": true|false}` (WM_W avisa de que OpenWeather no responde o ha vuelto) y `GET /api/weather-status`.
+- Una WS con la clave revocada no se puede activar ni regar hasta que se autentique otra vez.

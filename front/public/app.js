@@ -69,8 +69,12 @@ function renderKpis(stations, waterings, events) {
   dom.kpiErrors.textContent = String(errorsCount);
 }
 
-function renderAlertsBanner(stations, connectionError = null) {
+function renderAlertsBanner(stations, connectionError = null, weatherSvc = null) {
   const notices = [];
+
+  if (weatherSvc && weatherSvc.available === false) {
+    notices.push("Imposible acceder al clima. Conexión con OpenWeather no disponible.");
+  }
 
   if (connectionError) {
     notices.push(`Sin conexión con API_Central: ${connectionError}`);
@@ -123,8 +127,10 @@ function renderStations(stations) {
         ${s.pending_weather_stop ? `<div style="margin-top:0.25rem">${badge("Parada tras riego", "warn")}</div>` : ""}
       `;
 
+      const tokenText = s.token_expires_at ? `Token hasta ${new Date(s.token_expires_at).toLocaleString()}` : "Token sin verificar";
       const keyBlock = `
         ${badge(s.key_status || "NONE", keyVariant(s.key_status))}
+        <span class="small-meta">${escapeHtml(tokenText)}</span>
         ${s.key_fingerprint ? `<span class="small-meta"><span class="code-pill">${escapeHtml(s.key_fingerprint)}</span></span>` : '<span class="small-meta">Sin huella</span>'}
         ${s.comm_error ? `<div style="margin-top:0.25rem">${badge("ERROR COMUNICACIÓN", "danger")}</div><span class="small-meta">${escapeHtml(s.comm_error)}</span>` : ""}
       `;
@@ -275,11 +281,12 @@ async function refreshAll() {
   isLoading = true;
 
   try {
-    const [stationsRes, operatorsRes, wateringsRes, auditRes] = await Promise.all([
+    const [stationsRes, operatorsRes, wateringsRes, auditRes, weatherSvc] = await Promise.all([
       fetchJson("/api/stations"),
       fetchJson("/api/operators"),
       fetchJson("/api/waterings"),
       fetchJson(buildAuditUrl()),
+      fetchJson("/api/weather-status").catch(() => null),
     ]);
 
     const stations = stationsRes.stations || [];
@@ -288,7 +295,7 @@ async function refreshAll() {
     const events = auditRes.events || [];
 
     renderKpis(stations, waterings, events);
-    renderAlertsBanner(stations);
+    renderAlertsBanner(stations, null, weatherSvc);
     renderStations(stations);
     renderOperators(operators);
     renderWaterings(waterings);

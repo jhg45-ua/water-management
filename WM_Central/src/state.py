@@ -141,8 +141,6 @@ def fij_estado(identificador, estado):
             return None
 
         resumen = _cambiar(identificador, estado)
-
-    # Actualizamos la BD fuera del lock para no bloquear otros hilos.
     db.fij_estado(identificador, estado)
 
     if resumen:
@@ -179,6 +177,9 @@ def res_riego(identificador, operario):
         if ent["status"] != ACTIVE:
             return False, MOTIVOS.get(ent["status"], "no está disponible")
 
+        if ent["key_status"] != "ACTIVE":
+            return False, "no tiene clave de cifrado"
+
         ent["status"] = WATERING
         ent["operator"] = operario
         ent["start"] = time.time()
@@ -206,7 +207,6 @@ def fin_riego(identificador, volumen):
 
         ent = estaciones[identificador]
         ent["volume"] = volumen
-        # Si llegó una alerta climática durante el riego, al acabar pasa a OUT_OF_SERVICE
         bloquear_por_clima = ent["pending_weather_stop"] or ent["weather"]["alert"]
         nuevo_estado = OUT_OF_SERVICE if bloquear_por_clima else ACTIVE
         ent["pending_weather_stop"] = False
@@ -246,6 +246,20 @@ def fij_clave(identificador, clave):
     return True
 
 
+token_caduca = {}
+clima_servicio = {"available": True}
+
+
+def fij_token_caduca(identificador, caduca):
+    token_caduca[identificador] = caduca
+
+
+def fij_clima_servicio(disponible):
+    cambio = clima_servicio["available"] != disponible
+    clima_servicio["available"] = disponible
+    return cambio
+
+
 def revocar_clave(identificador):
     with lock:
         if identificador not in estaciones:
@@ -260,7 +274,7 @@ def revocar_clave(identificador):
     return True
 
 
-def fij_error_com(identificador, error):  # Incidencia de comunicación (None = resuelta). Devuelve True si ha cambiado
+def fij_error_com(identificador, error): 
     with lock:
         ent = estaciones.get(identificador)
         if ent is None or ent["comm_error"] == error:
@@ -291,8 +305,6 @@ def obt_ip(identificador):
         ent = estaciones.get(identificador)
         return ent["ip"] if ent and ent.get("ip") else "unknown"
 
-
-# Gestión de clima y alertas (P2)
 def aplicar_clima(identificador, ciudad, temp_c, condicion, alerta, motivo=None):
     send_block = False
     cambio_estado = None
@@ -352,7 +364,6 @@ def cancelar_alerta_clima(identificador):
         ent["weather"]["updated_at"] = _iso_ahora()
         ent["pending_weather_stop"] = False
 
-        # Solo restauramos si estaba fuera de servicio y no tiene la clave revocada
         if ent["status"] == OUT_OF_SERVICE and ent["key_status"] != "REVOKED":
             _cambiar(identificador, ACTIVE)
             cambio_estado = ACTIVE
@@ -371,8 +382,6 @@ def cancelar_alerta_clima(identificador):
 
     return resultado
 
-
-# Lectura de estado (P1 y contrato API_Central P2)
 def obt_todas():
     with lock:
         return {identificador: dict(datos) for identificador, datos in estaciones.items()}
@@ -387,6 +396,7 @@ def _serializar_api(identificador, ent):  # Formato del contrato GET /api/statio
         "authenticated": ent["authenticated"],
         "key_status": ent["key_status"],
         "key_fingerprint": _fingerprint(ent["symmetric_key"]),
+        "token_expires_at": token_caduca.get(identificador),
         "comm_error": ent["comm_error"],
         "flow": ent["flow"],
         "volume": ent["volume"],
