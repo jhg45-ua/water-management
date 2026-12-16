@@ -12,7 +12,6 @@ REGISTRY_CERT = os.environ.get("REGISTRY_CERT", "../certs/ca.pem")
 
 
 def verificar_en_registry(ws_id, auth_token):
-    # Devuelve (ok, ubicacion_o_motivo). verify=REGISTRY_CERT: solo se confía en la CA que firmó el certificado del Registry.
     try:
         r = requests.post(
             REGISTRY_URL + "/registry/verify",
@@ -24,6 +23,7 @@ def verificar_en_registry(ws_id, auth_token):
         return False, f"Registry no disponible ({type(error).__name__})"
 
     if r.status_code == 200 and r.json().get("valid"):
+        state.fij_token_caduca(ws_id, r.json().get("expires_at"))
         return True, r.json().get("location", ws_id)
 
     if r.status_code == 401 and r.json().get("error") == "Token expired":
@@ -33,14 +33,12 @@ def verificar_en_registry(ws_id, auth_token):
 
 
 def nueva_clave_para(ws_id):
-    # Crea la clave de la WS y la deja guardada (sustituye a la anterior si la había)
     clave = crypto.nueva_clave()
     state.fij_clave(ws_id, clave)
     return clave
 
 
 def cifrar_sobre(ws_id, mensaje):
-    # Devuelve los bytes del sobre cifrado, o None si la WS no tiene clave
     clave = state.obt_clave(ws_id)
     if clave is None:
         return None
@@ -50,7 +48,7 @@ def cifrar_sobre(ws_id, mensaje):
 
 
 def abrir_sobre(datos):
-    # Devuelve (mensaje, motivo_del_fallo). Si todo va bien, motivo es None.
+    # Devuelve (mensaje, motivo). Si todo va bien, motivo es None.
     try:
         sobre = json.loads(datos)
     except (ValueError, TypeError):
@@ -73,7 +71,7 @@ def abrir_sobre(datos):
     except ValueError:
         return None, "contenido no es JSON"
 
-    # Comprobación del contrato: el ws del sobre (en claro) debe ser el del mensaje descifrado
+    # Comprobación del contrato
     if not isinstance(mensaje, dict) or mensaje.get("ws") != ws_id:
         return None, f"el ws del sobre ({ws_id}) no coincide con el del mensaje"
 

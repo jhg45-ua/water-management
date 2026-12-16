@@ -138,6 +138,31 @@ def actualizar_clima(ws_id):
     }), 200
 
 
+@app.route("/api/weather-status", methods=["GET"])
+def estado_clima():
+    return jsonify(state.clima_servicio), 200
+
+
+@app.route("/api/weather-status", methods=["PUT"])
+def actualizar_estado_clima():
+    datos = request.get_json(silent=True) or {}
+    if "available" not in datos:
+        return jsonify({"error": "Missing available field"}), 400
+
+    disponible = bool(datos["available"])
+
+    if state.fij_clima_servicio(disponible):
+        if disponible:
+            texto = "Conexión con OpenWeather restablecida"
+            db.reg_auditoria("WM_W", "WM_W", _ip_cliente(), "WEATHER_SERVICE_RESTORED", "INFO", texto)
+        else:
+            texto = "Imposible acceder al clima. Conexión con OpenWeather no disponible."
+            db.reg_auditoria("WM_W", "WM_W", _ip_cliente(), "WEATHER_SERVICE_DOWN", "ERROR", texto)
+        print(f"[API_CENTRAL] {texto}")
+
+    return jsonify(state.clima_servicio), 200
+
+
 @app.route("/api/weather/<ws_id>/alert", methods=["DELETE"])
 def cancelar_alerta(ws_id):
     resultado = state.cancelar_alerta_clima(ws_id)

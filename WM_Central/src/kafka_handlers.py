@@ -297,6 +297,10 @@ def bloquear_estacion(ws):
 
 
 def activar_estacion(ws):
+    if state.clave_revocada(ws):
+        print(f"[ORDEN] {ws} tiene la clave revocada, tiene que autenticarse otra vez")
+        return False
+
     activada, _ = state.cambiar_si(ws, (state.OUT_OF_SERVICE,), state.ACTIVE)
 
     if activada:

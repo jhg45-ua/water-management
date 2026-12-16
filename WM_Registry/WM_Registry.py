@@ -164,7 +164,7 @@ def verificar():
         log(f"verify fallido para {ws_id} (desde {request.remote_addr})")
         return jsonify({"valid": False, "error": "Invalid credentials"}), 401
 
-    return jsonify({"valid": True, "ws_id": ws_id, "location": fila["location"]}), 200
+    return jsonify({"valid": True, "ws_id": ws_id, "location": fila["location"], "expires_at": fila["expires_at"]}), 200
 
 
 if __name__ == "__main__":

@@ -30,8 +30,6 @@ def comprobar(condicion, texto):
 
 
 carpeta = tempfile.mkdtemp()
-
-# ---------------------------------------------------------------- crypto
 k1, k2 = crypto.nueva_clave(), crypto.nueva_clave()
 comprobar(k1 != k2, "cada clave generada es distinta")
 t = crypto.cifrar("hola", k1)
@@ -68,7 +66,7 @@ guardado = sqlite3.connect(reg.ruta_bd).execute("SELECT token_hash FROM register
 comprobar(token not in guardado and len(guardado) == 64, "en la BD solo hay el hash SHA-256, no el token")
 
 r = web.post("/registry/verify", json={"ws_id": "WS-01", "auth_token": token})
-comprobar(r.status_code == 200 and r.json == {"valid": True, "ws_id": "WS-01", "location": "Alicante"}, "verify correcto -> 200")
+comprobar(r.status_code == 200 and r.json["valid"] is True and "expires_at" in r.json, "verify correcto -> 200")
 comprobar(web.post("/registry/verify", json={"ws_id": "WS-01", "auth_token": "tok_mal"}).status_code == 401, "verify con token falso -> 401")
 comprobar(web.post("/registry/verify", json={"ws_id": "WS-99", "auth_token": token}).status_code == 401, "verify de WS inexistente -> 401")
 comprobar(web.post("/registry/verify", json={"ws_id": "WS-01"}).status_code == 400, "verify sin token -> 400")
@@ -76,17 +74,15 @@ comprobar(web.post("/registry/verify", json={"ws_id": "WS-01"}).status_code == 4
 comprobar(web.delete("/registry/stations/WS-01").status_code == 401, "baja sin token -> 401")
 comprobar(web.delete("/registry/stations/WS-01", headers={"Authorization": "Bearer tok_mal"}).status_code == 401, "baja con token falso -> 401")
 comprobar(web.delete("/registry/stations/WS-77", headers={"Authorization": "Bearer " + token}).status_code == 404, "baja de WS inexistente -> 404")
-
-# ---------------------------------------------------------------- Central
 db.ini_bd(os.path.join(carpeta, "wm.db"))
 state.cargar_bd()
 comprobar(state.obt_clave("WS-01") is None, "WS desconocida: sin clave")
-
-
-# Central no habla con un Registry real: se sustituye la llamada HTTPS por la lógica del test client
 def registry_falso(ws_id, tok):
     r = web.post("/registry/verify", json={"ws_id": ws_id, "auth_token": tok})
-    return (True, r.json["location"]) if r.status_code == 200 else (False, "Credenciales no válidas")
+    if r.status_code == 200:
+        state.fij_token_caduca(ws_id, r.json["expires_at"])
+        return True, r.json["location"]
+    return False, "Credenciales no válidas"
 
 
 seguridad.verificar_en_registry = registry_falso
@@ -105,14 +101,13 @@ comprobar(state.obt_clave("WS-01") == clave1, "Central guarda la clave de la WS"
 comprobar(state.obt_estado("WS-01") == state.ACTIVE, "la WS pasa a ACTIVE")
 comprobar(state.obt_estacion_api("WS-01")["key_status"] == "ACTIVE", "key_status = ACTIVE en la API")
 comprobar(clave1 not in json.dumps(state.obt_estacion_api("WS-01")), "la API no expone la clave")
+comprobar(state.obt_estacion_api("WS-01")["token_expires_at"] is not None, "la API expone la caducidad del token")
 
 resp, _ = socket_server.proc_pet(f"AUTH#WS-01#{token}", None, "10.0.0.6")
 comprobar(resp == "AUTH_DENIED#Estación ya conectada", "segunda conexión de la misma WS -> denegada")
 
 acciones = [e["action"] for e in db.list_auditoria(limit=50)]
 comprobar("AUTH_OK" in acciones and "AUTH_FAIL" in acciones, "AUTH_OK y AUTH_FAIL quedan en auditoría")
-
-# ---------------------------------------------------------------- Sobre cifrado de Kafka (contrato 2.3)
 orden = messages.msj_orden("WS-01", messages.ACC_BLOQUEAR)
 datos = seguridad.cifrar_sobre("WS-01", orden)
 sobre = json.loads(datos)
@@ -130,9 +125,6 @@ falso_ws = json.dumps({"ws": "WS-01", "encrypted": True, "payload": crypto.cifra
 comprobar(seguridad.abrir_sobre(falso_ws)[0] is None, "ws del sobre distinto del ws del mensaje -> descartada")
 comprobar(seguridad.abrir_sobre(messages.a_bytes(telem))[0] is None, "telemetría en claro -> descartada")
 comprobar(seguridad.abrir_sobre(b"basura")[0] is None, "datos que no son JSON -> descartados")
-
-
-# ---------------------------------------------------------------- Revocación
 class ProductorFalso:
     enviados = []
 
@@ -171,7 +163,7 @@ comprobar(resp == "OK", "PING vuelve a funcionar")
 acciones = [e["action"] for e in db.list_auditoria(limit=100)]
 comprobar("KEY_REVOKED" in acciones and "REVOKED_KEY_USED" in acciones and "ORDER_NOT_SENT" in acciones, "revocación y usos indebidos quedan en auditoría")
 
-# Tokens caducables: se fuerza la caducidad en la BD del Registry
+# Tokens caducables
 r = web.post("/registry/stations", json={"ws_id": "WS-EXP", "location": "Elche"})
 tok_exp = r.json["auth_token"]
 comprobar("expires_at" in r.json, "el alta devuelve expires_at")
@@ -192,11 +184,22 @@ comprobar(state.obt_estacion_api("WS-ERR")["comm_error"] == "Mensajes no compren
 state.fij_error_com("WS-ERR", None)
 comprobar(state.obt_estacion_api("WS-ERR")["comm_error"] is None, "la incidencia se limpia al recuperarse")
 
-# Baja correcta en el Registry
+from src import api_central
+api = api_central.app.test_client()
+comprobar(api.put("/api/weather-status", json={}).status_code == 400, "weather-status sin available -> 400")
+comprobar(api.put("/api/weather-status", json={"available": False}).json["available"] is False, "OpenWeather no disponible")
+comprobar(api.get("/api/weather-status").json["available"] is False, "la API lo expone")
+comprobar(api.put("/api/weather-status", json={"available": True}).json["available"] is True, "OpenWeather restablecido")
+
+state.alta_estac("WS-REV", "Test")
+state.fij_clave("WS-REV", crypto.nueva_clave())
+state.revocar_clave("WS-REV")
+comprobar(kafka_handlers.activar_estacion("WS-REV") is False, "no se activa una WS con la clave revocada")
+state.alta_estac("WS-NOKEY", "Test")
+state.cambiar_si("WS-NOKEY", (state.DISCONNECTED,), state.ACTIVE)
+comprobar(state.res_riego("WS-NOKEY", "OP01")[0] is False, "no se riega sin clave de cifrado")
 comprobar(web.delete("/registry/stations/WS-01", headers={"Authorization": "Bearer " + token}).status_code == 200, "baja con token correcto -> 200")
 comprobar(web.post("/registry/verify", json={"ws_id": "WS-01", "auth_token": token}).status_code == 401, "tras la baja, verify falla")
-
-# ---------------------------------------------------------------- auditoría encadenada (DLT)
 ok, n = db.verificar_auditoria()
 comprobar(ok and n > 0, f"la cadena de auditoría es íntegra ({n} eventos)")
 con = db.obt_conex()
