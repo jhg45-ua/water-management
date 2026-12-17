@@ -49,7 +49,7 @@ services:
       - registry-data:/data
       - ./certs:/certs:ro
     environment:
-      TOKEN_TTL: "30"
+      TOKEN_TTL: "86400"
 
   front:
     build:
