@@ -4,9 +4,9 @@ cd "$(dirname "${BASH_SOURCE[0]}")"
 HOST="${1:-localhost}"
 
 if [[ "$HOST" =~ ^[0-9.]+$ ]]; then
-    SAN="subjectAltName=DNS:localhost,DNS:registry,IP:127.0.0.1,IP:$HOST"
+    SAN="subjectAltName=DNS:localhost,DNS:registry,DNS:central,IP:127.0.0.1,IP:$HOST"
 else
-    SAN="subjectAltName=DNS:localhost,DNS:registry,IP:127.0.0.1,DNS:$HOST"
+    SAN="subjectAltName=DNS:localhost,DNS:registry,DNS:central,IP:127.0.0.1,DNS:$HOST"
 fi
 
 # 1) Autoridad de Certificación (CA) propia

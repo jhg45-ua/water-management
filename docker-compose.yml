@@ -32,6 +32,9 @@ services:
       API_PORT: "8001"
       REGISTRY_URL: https://registry:5001
       REGISTRY_CERT: /certs/ca.pem
+      CENTRAL_TLS: "1"
+      CENTRAL_CERT: /certs/cert.pem
+      CENTRAL_KEY: /certs/key.pem
     volumes:
       - central-data:/data
       - ./certs:/certs:ro
@@ -95,6 +98,8 @@ services:
       PROTO: lrc
       REGISTRY_URL: https://registry:5001
       REGISTRY_CERT: /certs/ca.pem
+      CENTRAL_TLS: "1"
+      CENTRAL_CA: /certs/ca.pem
       CRED_DIR: /creds
       MODO_AUTO: "1"
     volumes:

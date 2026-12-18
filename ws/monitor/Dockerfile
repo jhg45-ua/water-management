@@ -17,6 +17,8 @@ ENV LOCATION="Parque Central"
 ENV PROTO=lrc
 ENV REGISTRY_URL=https://registry:5001
 ENV REGISTRY_CERT=/certs/ca.pem
+ENV CENTRAL_TLS=1
+ENV CENTRAL_CA=/certs/ca.pem
 ENV CRED_DIR=/creds
 ENV MODO_AUTO=1
 EXPOSE 6001

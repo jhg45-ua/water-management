@@ -200,6 +200,100 @@ state.cambiar_si("WS-NOKEY", (state.DISCONNECTED,), state.ACTIVE)
 comprobar(state.res_riego("WS-NOKEY", "OP01")[0] is False, "no se riega sin clave de cifrado")
 comprobar(web.delete("/registry/stations/WS-01", headers={"Authorization": "Bearer " + token}).status_code == 200, "baja con token correcto -> 200")
 comprobar(web.post("/registry/verify", json={"ws_id": "WS-01", "auth_token": token}).status_code == 401, "tras la baja, verify falla")
+
+# ---------------------------------------------------------------- TLS en sockets Monitor <-> Central
+import socket as _socket
+import ssl as _ssl
+import threading as _threading
+from common import tls as _tls
+from common.protocol.standard_lrc import StandardLRCProtocol as _LRC
+sys.path.append(os.path.join(raiz, "certs"))
+import generar_certificados as _gencerts
+
+carpeta_tls = tempfile.mkdtemp()
+_gencerts.generar("192.0.2.10", carpeta_tls)
+srv_ctx = socket_server.crear_contexto_tls(
+    os.path.join(carpeta_tls, "cert.pem"),
+    os.path.join(carpeta_tls, "key.pem"),
+)
+cli_ctx = _tls.crear_contexto_cliente(os.path.join(carpeta_tls, "ca.pem"))
+
+tok_tls = web.post("/registry/stations", json={"ws_id": "WS-TLS", "location": "Alicante"}).json["auth_token"]
+
+# 1) Handshake TLS válido por DNS ('central') + flujo StandardLRCProtocol completo
+s_srv, s_cli = _socket.socketpair()
+socket_server.cupo.acquire()
+hilo = _threading.Thread(target=socket_server.atender_mon, args=(s_srv, _LRC, "10.0.0.99", srv_ctx), daemon=True)
+hilo.start()
+tls_cli = cli_ctx.wrap_socket(s_cli, server_hostname="central")
+comprobar(tls_cli.version() in ("TLSv1.2", "TLSv1.3"), f"handshake TLS negociado ({tls_cli.version()})")
+proto_tls = _LRC()
+proto_tls.init_connection(tls_cli)
+resp_tls = proto_tls.send_request(tls_cli, f"AUTH#WS-TLS#{tok_tls}")
+comprobar(resp_tls.startswith("AUTH_OK#"), "AUTH sobre socket TLS + LRC -> AUTH_OK#clave")
+comprobar(proto_tls.send_request(tls_cli, "PING") == "OK", "PING sobre socket TLS + LRC -> OK")
+proto_tls.close_connection(tls_cli)
+tls_cli.close()
+hilo.join(timeout=3)
+comprobar(not hilo.is_alive(), "atender_mon cierra limpio tras EOT en TLS")
+
+# 2) Handshake TLS válido por IP SAN ('192.0.2.10')
+s_srv, s_cli = _socket.socketpair()
+socket_server.cupo.acquire()
+hilo = _threading.Thread(target=socket_server.atender_mon, args=(s_srv, _LRC, "192.0.2.10", srv_ctx), daemon=True)
+hilo.start()
+tls_cli = cli_ctx.wrap_socket(s_cli, server_hostname="192.0.2.10")
+proto_tls.init_connection(tls_cli)
+resp_ip = proto_tls.send_request(tls_cli, f"AUTH#WS-TLS#{tok_tls}")
+comprobar(resp_ip.startswith("AUTH_OK#"), "handshake TLS válido usando IP SAN (192.0.2.10)")
+proto_tls.close_connection(tls_cli)
+tls_cli.close()
+hilo.join(timeout=3)
+
+# 3) Rechazo por hostname no coincidente
+s_srv, s_cli = _socket.socketpair()
+socket_server.cupo.acquire()
+hilo = _threading.Thread(target=socket_server.atender_mon, args=(s_srv, _LRC, "10.0.0.99", srv_ctx), daemon=True)
+hilo.start()
+fallo_host = False
+try:
+    cli_ctx.wrap_socket(s_cli, server_hostname="impostor.local")
+except _ssl.SSLCertVerificationError:
+    fallo_host = True
+finally:
+    s_cli.close()
+    hilo.join(timeout=3)
+comprobar(fallo_host, "cliente rechaza certificado con hostname no incluido en SAN")
+
+# 4) Rechazo por CA no confiable
+carpeta_otra = tempfile.mkdtemp()
+_gencerts.generar("192.0.2.10", carpeta_otra)
+otra_cli_ctx = _tls.crear_contexto_cliente(os.path.join(carpeta_otra, "ca.pem"))
+s_srv, s_cli = _socket.socketpair()
+socket_server.cupo.acquire()
+hilo = _threading.Thread(target=socket_server.atender_mon, args=(s_srv, _LRC, "10.0.0.99", srv_ctx), daemon=True)
+hilo.start()
+fallo_ca = False
+try:
+    otra_cli_ctx.wrap_socket(s_cli, server_hostname="central")
+except _ssl.SSLCertVerificationError:
+    fallo_ca = True
+finally:
+    s_cli.close()
+    hilo.join(timeout=3)
+comprobar(fallo_ca, "cliente rechaza certificado firmado por una CA distinta")
+
+# 5) Rechazo de cliente en texto plano (sin TLS) y auditoría TLS_ERROR
+s_srv, s_cli = _socket.socketpair()
+socket_server.cupo.acquire()
+hilo = _threading.Thread(target=socket_server.atender_mon, args=(s_srv, _LRC, "10.0.0.99", srv_ctx), daemon=True)
+hilo.start()
+s_cli.sendall(b"\x05AUTH#WS-TLS#x\n")
+s_cli.close()
+hilo.join(timeout=3)
+eventos_tls = [e for e in db.list_auditoria(limit=50) if e["action"] == "TLS_ERROR"]
+comprobar(len(eventos_tls) >= 1 and eventos_tls[0]["level"] == "SECURITY", "cliente sin TLS rechazado y auditado como TLS_ERROR (SECURITY)")
+
 ok, n = db.verificar_auditoria()
 comprobar(ok and n > 0, f"la cadena de auditoría es íntegra ({n} eventos)")
 con = db.obt_conex()

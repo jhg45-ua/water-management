@@ -222,7 +222,8 @@ Siguiendo el esquema obligatorio del enunciado (Cloud + Laboratorio con 2 PCs):
 - `API_Central/` (contenedor independiente `api-central`, puerto `8000`): API REST pública que valida peticiones, añade CORS y se comunica internamente con `WM_Central` (`central:8001`).
 - Tests de seguridad y API_Central: `python tests/test_seguridad.py` y `python tests/test_api_central.py`
 - `weather/` (WM_W) y `front/` (puerto 3000).
-- Los certificados no se suben a git. Se generan en el servidor con `./certs/generar_certificados.sh <IP_AWS>` y a los demás PCs solo se copia `certs/ca.pem`.
+- Los sockets `WM_WS_M` ↔ `WM_Central` van cifrados con TLS 1.2+ (`CENTRAL_TLS=1`) usando `certs/ca.pem` en los Monitores y `certs/cert.pem` + `certs/key.pem` en Central (desactivable con `CENTRAL_TLS=0` en pruebas locales sin certificados).
+- Los certificados no se suben a git. Se generan en el servidor con `./certs/generar_certificados.sh <IP_AWS>` (incluye SAN `central`, `registry`, `localhost`, `127.0.0.1` y `<IP_AWS>`) y a los demás PCs solo se copia `certs/ca.pem`.
 - Puertos de AWS a abrir: 22, 5001, 5050, 8080, 8000, 3000 y 9092.
 
 ---

@@ -19,6 +19,10 @@ ENV PROTO=lrc
 # Registry (HTTPS) y su certificado: Central valida a las WS preguntándole
 ENV REGISTRY_URL=https://registry:5001
 ENV REGISTRY_CERT=/certs/ca.pem
+# TLS para el servidor de sockets hacia los Monitores (WM_WS_M)
+ENV CENTRAL_TLS=1
+ENV CENTRAL_CERT=/certs/cert.pem
+ENV CENTRAL_KEY=/certs/key.pem
 
 WORKDIR /app/WM_Central
 

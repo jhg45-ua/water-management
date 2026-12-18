@@ -230,6 +230,8 @@ for ((i = START_INDEX; i <= END_INDEX; i++)); do
         -e PUERTO_ENGINE="$PUERTO_ENGINE" \
         -e PROTO="$PROTO" \
         -e REGISTRY_URL="$REGISTRY_URL" \
+        -e CENTRAL_TLS="${CENTRAL_TLS:-1}" \
+        -e CENTRAL_CA="/certs/ca.pem" \
         -v "$DIR_RAIZ/certs/ca.pem:/certs/ca.pem:ro" \
         -v "wm-creds-$ID_PAD:/creds" \
         --restart unless-stopped \

@@ -1,8 +1,10 @@
 import socket
+import ssl
 import threading
 import time
 import os
 
+from common import tls
 from common.protocol.standard_lrc import StandardLRCProtocol
 from common.protocol.line_delim import LineDelimitedProtocol
 from src import state
@@ -23,12 +25,31 @@ TIEMPO_VIDA = int(os.environ.get("TIEMPO_VIDA", 15))  # segundos sin noticias de
 ESPERA_VIDA = TIEMPO_VIDA or None
 cupo = threading.BoundedSemaphore(MAX_MON)
 
+_RAIZ = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_CERT_DEFECTO = os.path.join(_RAIZ, "certs", "cert.pem")
+_KEY_DEFECTO = os.path.join(_RAIZ, "certs", "key.pem")
+
+
+def crear_contexto_tls(cert_path=None, key_path=None):
+    cert = cert_path or os.environ.get("CENTRAL_CERT", _CERT_DEFECTO)
+    key = key_path or os.environ.get("CENTRAL_KEY", _KEY_DEFECTO)
+    return tls.crear_contexto_servidor(cert, key)
+
 
 def reg(texto):
     print(time.strftime("%H:%M:%S"), texto)
 
 
-def ini_servidor(puerto, protocol_class=StandardLRCProtocol):
+def ini_servidor(puerto, protocol_class=StandardLRCProtocol, usar_tls=None, cert_path=None, key_path=None):
+    tls_habilitado = tls.tls_activo() if usar_tls is None else bool(usar_tls)
+    ssl_context = None
+    if tls_habilitado:
+        try:
+            ssl_context = crear_contexto_tls(cert_path, key_path)
+        except (FileNotFoundError, ssl.SSLError) as err:
+            reg(f"[SOCKETS] ERROR TLS: {err} (genera los certificados con ./certs/generar_certificados.sh <IP> o usa CENTRAL_TLS=0)")
+            return
+
     servidor = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     servidor.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 
@@ -39,7 +60,10 @@ def ini_servidor(puerto, protocol_class=StandardLRCProtocol):
         return
 
     servidor.listen()
-    reg(f"[SOCKETS] Escuchando Monitores en el puerto {puerto}")
+    if ssl_context is not None:
+        reg(f"[SOCKETS] Escuchando Monitores con TLS (TLSv1.2+) en el puerto {puerto}")
+    else:
+        reg(f"[SOCKETS] Escuchando Monitores en el puerto {puerto} (sin TLS)")
 
     while True:
         conexion, direccion = servidor.accept()
@@ -59,16 +83,20 @@ def ini_servidor(puerto, protocol_class=StandardLRCProtocol):
 
         threading.Thread(
             target=atender_mon,
-            args=(conexion, protocol_class, ip_cliente),
+            args=(conexion, protocol_class, ip_cliente, ssl_context),
             daemon=True,
         ).start()
 
 
-def atender_mon(conexion, protocol_class=StandardLRCProtocol, ip_cliente="unknown"):
+def atender_mon(conexion, protocol_class=StandardLRCProtocol, ip_cliente="unknown", ssl_context=None):
     id_estacion = None
     protocol = protocol_class()
 
     try:
+        if ssl_context is not None:
+            conexion.settimeout(TIEMPO_ESPERA)
+            conexion = ssl_context.wrap_socket(conexion, server_side=True)
+
         conexion.settimeout(ESPERA_VIDA)
         protocol.accept_connection(conexion)
 
@@ -82,6 +110,21 @@ def atender_mon(conexion, protocol_class=StandardLRCProtocol, ip_cliente="unknow
             respuesta, id_estacion = proc_pet(peticion, id_estacion, ip_cliente)
             protocol.send_response(conexion, respuesta)
             conexion.settimeout(ESPERA_VIDA)
+
+    except ssl.SSLEOFError as err:
+        db.reg_auditoria(
+            "WM_WS_M", id_estacion or "UNKNOWN", ip_cliente, "SOCKET_ERROR", "WARNING",
+            f"Error o timeout en conexión de {id_estacion or 'cliente'}: {err}",
+            {"ws_id": id_estacion, "error": str(err)},
+        )
+
+    except ssl.SSLError as err:
+        db.reg_auditoria(
+            "WM_WS_M", id_estacion or "UNKNOWN", ip_cliente, "TLS_ERROR", "SECURITY",
+            f"Fallo en handshake TLS desde {ip_cliente}: {err}",
+            {"ws_id": id_estacion, "error": str(err)},
+        )
+        reg(f"[SOCKETS] Error TLS desde {ip_cliente}: {err}")
 
     except (ConnectionError, OSError, ValueError) as err:
         db.reg_auditoria(

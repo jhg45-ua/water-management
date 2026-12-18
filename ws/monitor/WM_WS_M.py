@@ -1,6 +1,7 @@
 import os
 import sys
 import socket
+import ssl
 import time
 import threading
 import requests
@@ -8,6 +9,7 @@ import requests
 carpeta_raiz = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.append(carpeta_raiz)
 
+from common import tls
 from common.protocol.standard_lrc import StandardLRCProtocol
 from common.protocol.line_delim import LineDelimitedProtocol
 
@@ -51,6 +53,8 @@ protocol_class = protocolos[protocolo_nombre]
 
 REGISTRY_URL = os.environ.get("REGISTRY_URL", "https://localhost:5001")
 REGISTRY_CERT = os.environ.get("REGISTRY_CERT", os.path.join(carpeta_raiz, "certs", "ca.pem"))
+CENTRAL_TLS = tls.tls_activo()
+CENTRAL_CA = os.environ.get("CENTRAL_CA", REGISTRY_CERT)
 CRED_DIR = os.environ.get("CRED_DIR", ".")
 MODO_AUTO = os.environ.get("MODO_AUTO") == "1"
 FICHERO_CRED = os.path.join(CRED_DIR, f"credenciales_{id_ws}.txt")
@@ -174,15 +178,36 @@ def autenticarse(silencioso=False):
     with lock_central:
         try:
             if sock_central is None:
-                nuevo = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-                nuevo.settimeout(5)
-                nuevo.connect((ip_central, puerto_central))
-                nuevo.settimeout(None)
-
-                protocol.init_connection(nuevo)
-                sock_central = nuevo
+                crudo = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                nuevo = None
+                try:
+                    crudo.settimeout(5)
+                    crudo.connect((ip_central, puerto_central))
+                    if CENTRAL_TLS:
+                        ctx = tls.crear_contexto_cliente(CENTRAL_CA)
+                        nuevo = ctx.wrap_socket(crudo, server_hostname=ip_central)
+                    else:
+                        nuevo = crudo
+                    nuevo.settimeout(None)
+                    protocol.init_connection(nuevo)
+                    sock_central = nuevo
+                except Exception:
+                    for s in (nuevo, crudo):
+                        if s is not None:
+                            try:
+                                s.close()
+                            except OSError:
+                                pass
+                    raise
 
             respuesta = protocol.send_request(sock_central, peticion)
+
+        except (ssl.SSLError, FileNotFoundError) as err:
+            if not silencioso:
+                print(f"[{id_ws}] Error TLS conectando con WM_Central: {err}")
+
+            cerrar_central()
+            return False
 
         except (ConnectionError, OSError, ValueError):
             if not silencioso:
@@ -366,7 +391,8 @@ threading.Thread(target=vigilar_engine, daemon=True).start()
 threading.Thread(target=bucle_ping, daemon=True).start()
 
 try:
-    print(f"[{id_ws}] Monitor iniciado. Pulsa Ctrl+C para salir")
+    modo_tls = f"TLS activo, CA: {CENTRAL_CA}" if CENTRAL_TLS else "sin TLS"
+    print(f"[{id_ws}] Monitor iniciado ({modo_tls}). Pulsa Ctrl+C para salir")
 
     if MODO_AUTO:
         modo_automatico()
