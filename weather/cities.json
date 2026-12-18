@@ -1,3 +1,8 @@
 {
-  "WS-01": "Alicante"
+  "WS-01": "Alicante",
+  "WS-02": "Barcelona",
+  "WS-03": "Bilbao",
+  "WS-04": "Madrid",
+  "WS-05": "Malaga",
+  "WS-06": "Sevilla"
 }
