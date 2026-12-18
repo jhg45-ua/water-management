@@ -1,7 +1,7 @@
 #!/bin/sh
 # Script de arranque de la Oficina Meteorológica (WM_W)
 
-API_CENTRAL_URL=${1:-${API_CENTRAL_URL:-http://central:8000}}
+API_CENTRAL_URL=${1:-${API_CENTRAL_URL:-http://api-central:8000}}
 CITIES_FILE=${2:-${CITIES_FILE:-/app/weather/cities.json}}
 
 echo "[WM_W] Iniciando Oficina Meteorológica hacia $API_CENTRAL_URL (ciudades: $CITIES_FILE)..."

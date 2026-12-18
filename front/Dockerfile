@@ -10,7 +10,7 @@ COPY front/server.js ./
 COPY front/public ./public
 
 ENV PORT=3000
-ENV API_CENTRAL_URL=http://central:8000
+ENV API_CENTRAL_URL=http://api-central:8000
 
 EXPOSE 3000
 

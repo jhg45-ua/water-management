@@ -9,7 +9,7 @@ COPY weather ./weather
 
 RUN chmod +x weather/start.sh
 
-ENV API_CENTRAL_URL=http://central:8000
+ENV API_CENTRAL_URL=http://api-central:8000
 ENV CITIES_FILE=/app/weather/cities.json
 ENV WEATHER_INTERVAL=4
 

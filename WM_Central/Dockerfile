@@ -14,7 +14,7 @@ RUN mkdir -p /data
 ENV KAFKA_SERVERS=kafka:19092
 ENV DB_PATH=/data/wm.db
 ENV PORT=8080
-ENV API_PORT=8000
+ENV API_PORT=8001
 ENV PROTO=lrc
 # Registry (HTTPS) y su certificado: Central valida a las WS preguntándole
 ENV REGISTRY_URL=https://registry:5001
@@ -22,7 +22,7 @@ ENV REGISTRY_CERT=/certs/ca.pem
 
 WORKDIR /app/WM_Central
 
-# 5000 = sockets de los Monitores, 8080 = panel web
-EXPOSE 5000 8080 8000
+# 5000 = sockets de los Monitores, 8080 = panel web, 8001 = API interna para API_Central
+EXPOSE 5000 8080 8001
 
 CMD ["sh", "-c", "python -u WM_Central.py 5000 $KAFKA_SERVERS $DB_PATH $PROTO"]

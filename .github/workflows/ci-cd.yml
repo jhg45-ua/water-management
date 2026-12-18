@@ -27,10 +27,13 @@ jobs:
           python-version: "3.11"
 
       - name: Verificar sintaxis Python de todos los módulos
-        run: python -m compileall -q common WM_Central WM_Registry ws operator weather tests
+        run: python -m compileall -q common WM_Central API_Central WM_Registry ws operator weather tests
 
       - name: Ejecutar tests de seguridad
         run: pip install flask requests cryptography && python tests/test_seguridad.py
+
+      - name: Ejecutar tests de API_Central
+        run: python tests/test_api_central.py
 
       - name: Ejecutar tests del protocolo StandardLRC
         run: python tests/test_protocol.py lrc
@@ -52,6 +55,7 @@ jobs:
       - name: Validar construcción Docker (todos los módulos)
         run: |
           docker build -f WM_Central/Dockerfile -t wm-central:ci .
+          docker build -f API_Central/Dockerfile -t wm-api-central:ci .
           docker build -f ws/monitor/Dockerfile -t ws-monitor:ci .
           docker build -f ws/engine/Dockerfile -t ws-engine:ci .
           docker build -f operator/Dockerfile -t wm-fo:ci .

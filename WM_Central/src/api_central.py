@@ -219,8 +219,11 @@ def ejecutar_orden(ws_id):
     }), 200
 
 
-# Arranca API_Central en un hilo desde WM_Central.py
+# Arranca la API interna (o directa en ejecución local) en un hilo desde WM_Central.py
 def ini_api(puerto=8000):
     logging.getLogger("werkzeug").setLevel(logging.ERROR)
-    print(f"[API_CENTRAL] API REST disponible en http://localhost:{puerto}")
+    if puerto != 8000:
+        print(f"[CENTRAL] API interna para API_Central escuchando en http://0.0.0.0:{puerto}")
+    else:
+        print(f"[API_CENTRAL] API REST disponible en http://localhost:{puerto}")
     app.run(host="0.0.0.0", port=puerto, threaded=True, use_reloader=False)

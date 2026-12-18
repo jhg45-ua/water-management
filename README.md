@@ -149,8 +149,13 @@ Adicionalmente, se incluye la suite comparativa `tests/benhmark_protocol.py` que
 Siguiendo el esquema obligatorio del enunciado (Cloud + Laboratorio con 2 PCs):
 
 1. **Cloud (AWS):**
-   - Despliegue de **Kafka** y **WM_Central** con base de datos SQLite en volumen persistente (`/data/wm.db`).
-   - `WM_Central` expone el puerto de sockets (5050 en el host, 5000 dentro del contenedor), el panel web (8080) y API_Central (8000).
+   - Despliegue de **Kafka**, **WM_Central** (BD SQLite en `/data/wm.db`), **API_Central**, **WM_Registry** y **Front**.
+   - `WM_Central` expone el puerto de sockets (`5050` en el host, `5000` dentro del contenedor) y el panel web (`8080`), además de su endpoint interno en `8001` dentro de la red Docker.
+   - `API_Central` (`api-central`) corre en su propio contenedor exponiendo el puerto `8000` hacia el exterior (`Front` y `WM_W`). Para simular su caída/recuperación de forma independiente sin parar los riegos:
+     ```bash
+     docker compose stop api-central
+     docker compose start api-central
+     ```
 
 2. **PC LAB 1 (Operarios):**
    - Ejecución de las instancias de `WM_FO` apuntando al Kafka desplegado en AWS:
@@ -214,18 +219,19 @@ Siguiendo el esquema obligatorio del enunciado (Cloud + Laboratorio con 2 PCs):
 ### Release 2
 
 - `WM_Registry/` (puerto 5001, HTTPS): alta, baja y verificación de estaciones. Los tokens caducan (`TOKEN_TTL`, 86400 s) y solo se guarda su hash.
-- API_Central (puerto 8000): `WM_Central/src/api_central.py`.
+- `API_Central/` (contenedor independiente `api-central`, puerto `8000`): API REST pública que valida peticiones, añade CORS y se comunica internamente con `WM_Central` (`central:8001`).
+- Tests de seguridad y API_Central: `python tests/test_seguridad.py` y `python tests/test_api_central.py`
 - `weather/` (WM_W) y `front/` (puerto 3000).
 - Los certificados no se suben a git. Se generan en el servidor con `./certs/generar_certificados.sh <IP_AWS>` y a los demás PCs solo se copia `certs/ca.pem`.
 - Puertos de AWS a abrir: 22, 5001, 5050, 8080, 8000, 3000 y 9092.
-- Tests de seguridad: `python tests/test_seguridad.py`
 
 ---
 
 ## 5. Estructura del repositorio
 
 ```text
-├── WM_Central/         # Servidor central, base de datos SQLite y panel web
+├── WM_Central/         # Servidor central, base de datos SQLite, panel web y API interna (:8001)
+├── API_Central/        # Contenedor independiente API_Central (puerto público :8000)
 ├── ws/                 # Estación de riego
 │   ├── monitor/        # Monitor WM_WS_M, Dockerfile y script de arranque
 │   └── engine/         # Engine WM_WS_E, Dockerfile y script de arranque

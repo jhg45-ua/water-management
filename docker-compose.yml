@@ -28,8 +28,8 @@ services:
     ports:
       - "5050:5000"
       - "8080:8080"
-      - "8000:8000"
     environment:
+      API_PORT: "8001"
       REGISTRY_URL: https://registry:5001
       REGISTRY_CERT: /certs/ca.pem
     volumes:
@@ -37,6 +37,19 @@ services:
       - ./certs:/certs:ro
     stdin_open: true
     tty: true
+
+  api-central:
+    build:
+      context: .
+      dockerfile: API_Central/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      - central
+    ports:
+      - "8000:8000"
+    environment:
+      PORT: "8000"
+      CENTRAL_INTERNAL_URL: http://central:8001
 
   registry:
     build:
@@ -57,12 +70,12 @@ services:
       dockerfile: front/Dockerfile
     restart: unless-stopped
     depends_on:
-      - central
+      - api-central
     ports:
       - "3000:3000"
     environment:
       PORT: "3000"
-      API_CENTRAL_URL: http://central:8000
+      API_CENTRAL_URL: http://api-central:8000
 
   ws-monitor:
     profiles: ["local"]
@@ -125,9 +138,9 @@ services:
       dockerfile: weather/Dockerfile
     restart: unless-stopped
     depends_on:
-      - central
+      - api-central
     environment:
-      API_CENTRAL_URL: http://central:8000
+      API_CENTRAL_URL: http://api-central:8000
       OPENWEATHER_API_KEY: ${OPENWEATHER_API_KEY:-}
       CITIES_FILE: /app/weather/cities.json
       WEATHER_INTERVAL: "4"
